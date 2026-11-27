@@ -925,7 +925,6 @@ export function createHandler(
 	 */
 	async function serveFullPrerender(req: Request) {
 		if (import.meta.env.DEV) return null
-		if (isRscRequest(req)) return null
 		if (req.headers.get(`x-${Config.SLUG}-prerender-artifact`) === '1') return null
 		if (!runtimeManifest) return null
 
@@ -935,20 +934,31 @@ export function createHandler(
 		const lookupPath = normaliseTrailingSlash(routedPath, prerenderPathMode)
 		if (runtimeManifest.artifacts[lookupPath]?.mode !== 'full') return null
 
+		const rsc = isRscRequest(req)
 		const res = await HttpRouter.serveStatic(
 			assets,
 			{
 				namespace: 'static',
-				path: Prerender.staticRoutePath(lookupPath, prerenderPathMode),
+				path: rsc
+					? Prerender.staticRscPath(lookupPath, prerenderPathMode)
+					: Prerender.staticRoutePath(lookupPath, prerenderPathMode),
 			},
 			req,
 			config.precompress,
-			{
-				// fully prerendered routes are immutable per build, so allow them
-				// to be cached and revalidated instead of forcing no-store
-				'Cache-Control': 'public, max-age=0, must-revalidate',
-				'Content-Type': 'text/html; charset=utf-8',
-			},
+			rsc
+				? {
+						// fully prerendered routes are immutable per build, so allow them
+						// to be cached and revalidated instead of forcing no-store
+						'Cache-Control': 'public, max-age=0, must-revalidate',
+						'Content-Type': 'text/x-component; charset=utf-8',
+						Vary: 'accept',
+						[`x-${Config.SLUG}-route-type`]: 'full',
+					}
+				: {
+						'Cache-Control': 'public, max-age=0, must-revalidate',
+						'Content-Type': 'text/html; charset=utf-8',
+						Vary: 'accept',
+					},
 		)
 
 		return res.status === 404 ? null : res

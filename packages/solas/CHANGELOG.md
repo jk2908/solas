@@ -6,6 +6,11 @@
 
 - Added a Vercel adapter that writes a Build Output with static client assets and a Node function running the Solas runtime.
 
+### Fixes
+
+- Fully prerendered routes now emit an RSC payload alongside their HTML, so client navigations reuse the build-time content on every runtime instead of rendering the route again.
+- Static responses now merge `Vary: Accept` with `Vary: Accept-Encoding` when precompression is enabled.
+
 ## 0.26.0
 
 ### Features

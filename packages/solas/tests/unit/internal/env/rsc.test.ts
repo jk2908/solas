@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@vitejs/plugin-rsc/rsc', () => ({
 	renderToReadableStream: vi.fn(
@@ -23,6 +23,10 @@ const config = {
 } as RuntimeConfig
 
 describe('createHandler', () => {
+	afterEach(() => {
+		vi.unstubAllEnvs()
+	})
+
 	it('prefetches dynamic routes in full', async () => {
 		const handler = createHandler(
 			config,
@@ -158,6 +162,48 @@ describe('createHandler', () => {
 		await handler.fetch(request())
 
 		expect(reads).toBe(1)
+	})
+
+	it('serves the build-time RSC payload for a full route', async () => {
+		vi.stubEnv('DEV', false)
+		const payload = '0:{"root":"full"}'
+		const html = '<html>full</html>'
+		const assets = {
+			exists: async () => true,
+			readText: async () => payload,
+			readBuffer: async (asset: { path: string }) =>
+				new Response(asset.path === 'about.rsc.txt' ? payload : html).arrayBuffer(),
+			mimeType: () => 'application/octet-stream',
+		}
+		const handler = createHandler(
+			config,
+			{ '/about': createSegment('/about', { prerender: 'full' }) },
+			{ 'p_/about': { middlewares: [] } },
+			{
+				assets,
+				runtimeManifest: {
+					artifacts: { '/about': { mode: 'full', files: ['html'] } },
+					publicFiles: new Set(),
+				},
+			},
+		)
+
+		const rsc = await handler.fetch(
+			new Request('http://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(await rsc.text()).toBe(payload)
+		expect(rsc.headers.get('content-type')).toContain('text/x-component')
+		expect(rsc.headers.get(`x-${Config.SLUG}-route-type`)).toBe('full')
+
+		const document = await handler.fetch(
+			new Request('http://localhost/about', { headers: { accept: 'text/html' } }),
+		)
+
+		expect(await document.text()).toBe(html)
+		expect(document.headers.get('content-type')).toContain('text/html')
 	})
 
 	it('uses a full artifact mode for a declared PPR route', async () => {

@@ -586,6 +586,20 @@ describe('HttpRouter', () => {
 			expect(exists).toHaveBeenCalledTimes(1)
 		})
 
+		it('keeps an existing Vary header when precompression is enabled', async () => {
+			const { assets } = fakeAssets({ 'about.html': 'plain' })
+
+			const res = await HttpRouter.serveStatic(
+				assets,
+				{ namespace: 'static', path: 'about.html' },
+				http('/about'),
+				true,
+				{ Vary: 'Accept' },
+			)
+
+			expect(res.headers.get('Vary')).toBe('Accept, Accept-Encoding')
+		})
+
 		it('checks the original when no brotli variant exists', async () => {
 			const { assets, exists } = fakeAssets({ 'about.html': 'plain' })
 			const req = new Request('http://localhost/about', {

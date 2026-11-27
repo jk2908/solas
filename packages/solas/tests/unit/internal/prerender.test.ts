@@ -18,6 +18,7 @@ import {
 	loadShell,
 	Postponed,
 	staticRoutePath,
+	staticRscPath,
 	type Metadata,
 } from '../../../src/internal/prerender.js'
 
@@ -88,6 +89,20 @@ describe('Prerender', () => {
 
 			it('maps the root route to index.html', () => {
 				expect(staticRoutePath('/', 'never')).toBe('index.html')
+			})
+		})
+
+		describe('staticRscPath', () => {
+			it('puts the payload next to a route without a trailing slash', () => {
+				expect(staticRscPath('/about', 'never')).toBe('about.rsc.txt')
+			})
+
+			it('puts the payload inside the route directory with trailingSlash always', () => {
+				expect(staticRscPath('/about', 'always')).toBe('about/index.rsc.txt')
+			})
+
+			it('uses the index payload for the root route', () => {
+				expect(staticRscPath('/', 'never')).toBe('index.rsc.txt')
 			})
 		})
 

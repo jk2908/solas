@@ -125,6 +125,13 @@ export function staticRoutePath(pathname: string, mode: 'always' | 'never') {
 }
 
 /**
+ * Get the RSC payload path that sits next to a fully prerendered route.
+ */
+export function staticRscPath(pathname: string, mode: 'always' | 'never') {
+	return staticRoutePath(pathname, mode).replace(/\.html$/, '.rsc.txt')
+}
+
+/**
  * Load the postponed state for a given route from the file system, if it exists.
  */
 export async function loadPostponedState(pathname: string, assets: Assets = nodeAssets) {

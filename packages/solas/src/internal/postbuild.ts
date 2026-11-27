@@ -219,17 +219,17 @@ export async function postbuild(
 					await fs.mkdir(path.dirname(staticPath), { recursive: true })
 					await fs.writeFile(staticPath, html)
 
-					// a static host has no server to answer an RSC navigation, so emit
-					// the payload next to the HTML for the client router to fetch
-					if (manifest.adapter === 'static') {
-						await fs.writeFile(
-							staticPath.replace(/\.html$/, '.rsc.txt'),
-							await Prerender.getRscPayload(app, route, {
-								origin: manifest.url,
-								base: manifest.base,
-							}),
-						)
-					}
+					// emit the RSC payload next to the HTML so every runtime can answer
+					// a client navigation with the same build-time content, not a fresh
+					// render. static hosts read it directly; server runtimes serve it
+					// from their asset store.
+					await fs.writeFile(
+						path.join(staticRoot, Prerender.staticRscPath(route, staticMode)),
+						await Prerender.getRscPayload(app, route, {
+							origin: manifest.url,
+							base: manifest.base,
+						}),
+					)
 
 					artifactManifest[route] = {
 						mode: artifact.mode,

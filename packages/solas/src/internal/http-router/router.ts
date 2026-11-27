@@ -463,7 +463,12 @@ export class HttpRouter {
 			res.headers.set(key, value)
 		}
 
-		if (precompress) res.headers.set('Vary', 'Accept-Encoding')
+		if (precompress) {
+			const vary = res.headers.get('Vary')
+
+			res.headers.set('Vary', vary ? `${vary}, Accept-Encoding` : 'Accept-Encoding')
+		}
+
 		if (encoding) res.headers.set('Content-Encoding', encoding)
 
 		return res
