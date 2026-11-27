@@ -857,6 +857,24 @@ export function BrowserRouterProvider({
 	}, [go, layoutCache, routerCache])
 
 	useEffect(() => {
+		function onRedirect(event: Event) {
+			if (!(event instanceof CustomEvent)) return
+
+			const detail = event.detail as { url?: unknown; type?: unknown } | null
+
+			if (!detail || typeof detail.url !== 'string') return
+
+			void go(detail.url, { replace: detail.type !== 'push' })
+		}
+
+		window.addEventListener(Events.REDIRECT, onRedirect)
+
+		return () => {
+			window.removeEventListener(Events.REDIRECT, onRedirect)
+		}
+	}, [go])
+
+	useEffect(() => {
 		const h = history
 
 		function handler() {

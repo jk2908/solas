@@ -24,6 +24,7 @@ import type { RscPayload } from './rsc.js'
 import * as Events from '../../events.js'
 import { BrowserRouterProvider } from '../browser-router/router.js'
 import { RedirectBoundary } from '../navigation/redirect-boundary.js'
+import { isRedirect, toRedirect } from '../navigation/redirect.js'
 
 const logger = createLogger('hmr')
 import { ErrorBoundary } from '../ui/error-boundary.js'
@@ -100,9 +101,25 @@ export async function browser(config: BrowserConfig = {}) {
 				detail: { paths: payload.cache?.invalidatedPaths },
 			}),
 		)
-		payloadSetter.current(payload)
 
 		const { ok, data } = payload.returnValue ?? {}
+
+		// a redirect from a Server Action is a client-side navigation; do not
+		// replace the current payload with the redirect error first
+		if (!ok && isRedirect(data)) {
+			const redirect = toRedirect(data)
+
+			window.dispatchEvent(
+				new CustomEvent(Events.REDIRECT, {
+					detail: { url: redirect.url, type: redirect.type },
+				}),
+			)
+
+			return undefined
+		}
+
+		payloadSetter.current(payload)
+
 		if (!ok) throw data
 
 		return data

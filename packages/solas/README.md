@@ -249,6 +249,26 @@ await router.go('/search', { query: { q }, scroll: 'none' })
 
 `scroll` accepts `'top'` (the default), `'none'` to leave the position untouched, or `{ restore: y }` to restore a specific offset.
 
+## Redirects
+
+Use `redirect` during rendering or from a Server Action:
+
+```tsx
+import { redirect } from '@jk2908/solas/navigation'
+
+redirect('/login')
+redirect('/login', { status: 301, type: 'replace' })
+redirect('https://example.com', { type: 'push' })
+```
+
+`status` defaults to `307` and accepts `301`, `302`, `307`, or `308`. `type` defaults to `replace` and controls the browser history entry when Solas handles the redirect as a client navigation. Server Actions default to `push` when `type` is omitted.
+
+When a redirect happens before the response starts streaming, Solas returns an HTTP redirect. Client navigation follows it without a full document load. If rendering has already started streaming, Solas emits a meta refresh instead, because the response status has already been sent.
+
+In a Server Action, JavaScript clients navigate without a full page load. Progressive-enhancement form submissions use a `303` redirect.
+
+`redirect` throws a control-flow error. Call it outside `try/catch` blocks, or re-throw the error from the catch block.
+
 ## Config
 
 All Solas options are passed to `solas()` inside `defineConfig`.

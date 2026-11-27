@@ -11,8 +11,8 @@ describe('getKnownDigest', () => {
 	})
 
 	it('returns digest for Redirect', () => {
-		const err = new Redirect('/login', 302)
-		expect(getKnownDigest(err)).toBe('REDIRECT:302:/login')
+		const err = new Redirect('/login', { status: 302 })
+		expect(getKnownDigest(err)).toBe('REDIRECT:302:replace:/login')
 	})
 
 	it('returns null for regular Error', () => {
@@ -54,7 +54,7 @@ describe('isKnownError', () => {
 	})
 
 	it('returns true for Redirect', () => {
-		expect(isKnownError(new Redirect('/login', 302))).toBe(true)
+		expect(isKnownError(new Redirect('/login', { status: 302 }))).toBe(true)
 	})
 
 	it('returns true for AbortError', () => {

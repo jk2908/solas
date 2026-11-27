@@ -1,3 +1,4 @@
+import { renderToReadableStream } from '@vitejs/plugin-rsc/rsc'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@vitejs/plugin-rsc/rsc', () => ({
@@ -204,6 +205,36 @@ describe('createHandler', () => {
 
 		expect(await document.text()).toBe(html)
 		expect(document.headers.get('content-type')).toContain('text/html')
+	})
+
+	it('returns an HTTP redirect when a page redirects before streaming', async () => {
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(
+					new TextEncoder().encode('0:E{"digest":"REDIRECT:307:replace:/target"}\n'),
+				)
+				controller.close()
+			},
+		})
+		vi.mocked(renderToReadableStream).mockReturnValueOnce(stream)
+
+		const handler = createHandler(
+			config,
+			{ '/redirect': createSegment('/redirect', { prerender: false }) },
+			{ 'p_/redirect': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('http://internal/redirect', {
+				headers: {
+					'x-forwarded-proto': 'https',
+					'x-forwarded-host': 'example.com',
+				},
+			}),
+		)
+
+		expect(response.status).toBe(307)
+		expect(response.headers.get('location')).toBe('https://example.com/target')
 	})
 
 	it('uses a full artifact mode for a declared PPR route', async () => {

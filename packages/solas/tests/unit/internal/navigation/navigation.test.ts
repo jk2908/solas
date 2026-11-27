@@ -136,17 +136,28 @@ describe('Redirect', () => {
 			const r = new Redirect('/login')
 			expect(r.url).toBe('/login')
 			expect(r.status).toBe(307)
+			expect(r.type).toBe('replace')
 			expect(r.name).toBe('Redirect')
 		})
 
-		it('accepts custom status', () => {
-			expect(new Redirect('/login', 301).status).toBe(301)
-			expect(new Redirect('/login', 302).status).toBe(302)
-			expect(new Redirect('/login', 308).status).toBe(308)
+		it('accepts custom status and history type', () => {
+			const redirect = new Redirect('/login', { status: 301, type: 'push' })
+
+			expect(redirect.status).toBe(301)
+			expect(redirect.type).toBe('push')
+			expect(redirect.typeExplicit).toBe(true)
+			expect(new Redirect('/login').typeExplicit).toBe(false)
+		})
+
+		it('rejects invalid options', () => {
+			expect(() => new Redirect('/login', { status: 303 as never })).toThrow()
+			expect(() => new Redirect('/login', { type: 'replace-all' as never })).toThrow()
 		})
 
 		it('sets digest', () => {
-			expect(new Redirect('/login', 302).digest).toBe('REDIRECT:302:/login')
+			expect(new Redirect('/login', { status: 302 }).digest).toBe(
+				'REDIRECT:302:replace:/login',
+			)
 		})
 
 		it('accepts absolute http/https URLs', () => {
@@ -192,16 +203,24 @@ describe('Redirect', () => {
 
 	describe('toRedirect', () => {
 		it('returns Redirect as-is', () => {
-			const r = new Redirect('/home', 302)
+			const r = new Redirect('/home', { status: 302 })
 			expect(toRedirect(r)).toBe(r)
 		})
 
 		it('reconstructs from digest', () => {
 			const err = new BoundaryError('x')
-			err.digest = 'REDIRECT:301:/new-home'
+			err.digest = 'REDIRECT:301:push:/new-home'
 			const r = toRedirect(err)
 			expect(r.url).toBe('/new-home')
 			expect(r.status).toBe(301)
+			expect(r.type).toBe('push')
+		})
+
+		it('reads older digests without a history type', () => {
+			const r = toRedirect({ digest: 'REDIRECT:301:/new-home' })
+			expect(r.url).toBe('/new-home')
+			expect(r.status).toBe(301)
+			expect(r.type).toBe('replace')
 		})
 
 		it('extracts from url/status properties', () => {
@@ -222,12 +241,13 @@ describe('Redirect', () => {
 
 	describe('toRedirectLike', () => {
 		it('converts Redirect to plain object', () => {
-			const r = new Redirect('/gone', 301)
+			const r = new Redirect('/gone', { status: 301 })
 			expect(toRedirectLike(r)).toMatchObject({
 				name: 'Redirect',
-				digest: 'REDIRECT:301:/gone',
+				digest: 'REDIRECT:301:replace:/gone',
 				url: '/gone',
 				status: 301,
+				type: 'replace',
 			})
 		})
 
@@ -239,9 +259,9 @@ describe('Redirect', () => {
 	})
 
 	describe('redirect', () => {
-		it('throws a Redirect', () => {
+		it('throws a Redirect with options', () => {
 			expect(() => redirect('/login')).toThrow(Redirect)
-			expect(() => redirect('/login', 302)).toThrow('/login')
+			expect(() => redirect('/login', { status: 302, type: 'push' })).toThrow('/login')
 		})
 	})
 })

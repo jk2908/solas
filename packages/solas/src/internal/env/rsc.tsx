@@ -30,11 +30,12 @@ import {
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
-import { isRedirect, toRedirect } from '../navigation/redirect.js'
+import { isRedirect, toRedirect, type Redirect } from '../navigation/redirect.js'
 import * as Prerender from '../prerender.js'
 import { Tree } from '../render/tree.js'
 import { Resolver } from '../resolver.js'
 import { processActionRequest } from '../server/actions.js'
+import { takeFirst } from '../server/csrf.js'
 import { createHeaderResolver } from '../server/headers.js'
 import { getRevalidatedPaths, withRevalidations } from '../server/revalidate.js'
 import DefaultErr from '../ui/defaults/error.js'
@@ -639,6 +640,189 @@ export function createHandler(
 	}
 
 	/**
+	 * Resolve the public origin of a request, including proxies.
+	 */
+	function requestOrigin(request: Request) {
+		if (config.url) return new URL(config.url).origin
+
+		const url = new URL(request.url)
+		const protocol =
+			takeFirst(request.headers.get('x-forwarded-proto')) ??
+			url.protocol.replace(/:$/, '')
+		const host =
+			takeFirst(request.headers.get('x-forwarded-host')) ??
+			takeFirst(request.headers.get('host')) ??
+			url.host
+
+		return `${protocol}://${host}`
+	}
+
+	/**
+	 * Turn a redirect thrown during rendering into an HTTP response.
+	 */
+	function redirectResponse(
+		redirect: Redirect,
+		request: Request,
+		status: number = redirect.status,
+	) {
+		const location = redirect.url.startsWith('/')
+			? new URL(applyBasePath(redirect.url, BASE_PATH), requestOrigin(request)).toString()
+			: redirect.url
+
+		return Response.redirect(location, status)
+	}
+
+	/**
+	 * Inspect the initial RSC payload before committing the response. A redirect
+	 * that happens before the shell is sent is serialised as an error row, so it
+	 * can still become an HTTP response. React may split that row across chunks,
+	 * so collect the initial chunks briefly instead of assuming it is in the
+	 * first one. Redirects that arrive later use the meta-refresh fallback.
+	 */
+	async function inspectRedirect(stream: ReadableStream<Uint8Array>) {
+		const reader = stream.getReader()
+		const chunks: Uint8Array[] = []
+		const decoder = new TextDecoder()
+		let text = ''
+		let size = 0
+		let done = false
+		let pendingRead: ReturnType<typeof reader.read> | undefined
+
+		const first = await reader.read().catch(err => {
+			reader.releaseLock()
+			throw err
+		})
+
+		if (first.done) {
+			reader.releaseLock()
+			return {
+				stream: new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.close()
+					},
+				}),
+				redirect: undefined,
+			}
+		}
+
+		chunks.push(first.value)
+		size += first.value.byteLength
+		text += decoder.decode(first.value, { stream: true })
+
+		function findRedirect() {
+			for (const line of text.split('\n')) {
+				const separator = line.indexOf(':')
+				if (separator <= 0) continue
+
+				const row = line.slice(separator + 1)
+				if (!row.startsWith('E{')) continue
+
+				try {
+					const parsed: unknown = JSON.parse(row.slice(1))
+					if (isRedirect(parsed)) return toRedirect(parsed)
+				} catch {
+					// the row may only be complete after the next chunk
+				}
+			}
+
+			return undefined
+		}
+
+		let redirect = findRedirect()
+		const deadline = Date.now() + 16
+
+		while (!redirect && !done && size < 64 * 1024) {
+			const remaining = deadline - Date.now()
+			if (remaining <= 0) break
+
+			const read = reader.read()
+			const result = await Promise.race([
+				read,
+				new Promise<null>(resolve => setTimeout(resolve, remaining, null)),
+			])
+
+			if (result === null) {
+				// the read is still in flight and resumes when the response streams
+				pendingRead = read
+				break
+			}
+
+			if (result.done) {
+				done = true
+				break
+			}
+
+			chunks.push(result.value)
+			size += result.value.byteLength
+			text += decoder.decode(result.value, { stream: true })
+			redirect = findRedirect()
+		}
+
+		text += decoder.decode()
+		redirect ??= findRedirect()
+
+		if (redirect) {
+			await reader.cancel()
+			return {
+				stream: new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.close()
+					},
+				}),
+				redirect,
+			}
+		}
+
+		// put the inspected chunks back in front of the unread part of the stream
+		return {
+			stream: new ReadableStream<Uint8Array>({
+				start(controller) {
+					for (const chunk of chunks) controller.enqueue(chunk)
+
+					if (done) {
+						reader.releaseLock()
+						controller.close()
+						return
+					}
+
+					void (async () => {
+						try {
+							if (pendingRead) {
+								const result = await pendingRead
+								pendingRead = undefined
+
+								if (result.done) {
+									controller.close()
+									return
+								}
+
+								if (result.value) controller.enqueue(result.value)
+							}
+
+							while (true) {
+								const { done, value } = await reader.read()
+
+								if (done) {
+									controller.close()
+									return
+								}
+
+								if (value) controller.enqueue(value)
+							}
+						} catch (err) {
+							controller.error(err)
+						}
+					})()
+				},
+				cancel(reason) {
+					return reader.cancel(reason)
+				},
+			}),
+			redirect: undefined,
+		}
+	}
+
+	/**
 	 * Create the HTTP response for a single incoming request. Runs actions when needed,
 	 * converts the payload into component, HTML, or prerender artifact responses, and
 	 * applies the final status and headers.
@@ -663,10 +847,20 @@ export function createHandler(
 		}
 
 		if (request[Config.REQUEST_META_KEY].action) {
-			opts = await processActionRequest(request, {
-				trustedOrigins: config.trustedOrigins,
-				url: config.url,
-			})
+			try {
+				opts = await processActionRequest(request, {
+					trustedOrigins: config.trustedOrigins,
+					url: config.url,
+				})
+			} catch (err) {
+				// progressive-enhancement form submissions cannot navigate with
+				// JavaScript, so send a real redirect the browser can follow
+				if (isRedirect(err)) {
+					return redirectResponse(toRedirect(err), request, 303)
+				}
+
+				throw err
+			}
 		}
 
 		const invalidatedPaths = request[Config.REQUEST_META_KEY].action
@@ -718,7 +912,14 @@ export function createHandler(
 			invalidatedPaths,
 		})
 
-		const stream = await rscStream
+		let stream = await rscStream
+		const inspected = await inspectRedirect(stream)
+		stream = inspected.stream
+
+		if (inspected.redirect) {
+			void stream.cancel().catch(() => {})
+			return redirectResponse(inspected.redirect, request)
+		}
 
 		if (nullBodyStatuses.has(status)) {
 			return new Response(null, {
@@ -750,15 +951,7 @@ export function createHandler(
 		const runtimePpr = !import.meta.env.DEV && ppr
 
 		async function tryErrorRecovery(err: unknown) {
-			if (isRedirect(err)) {
-				const redirect = toRedirect(err)
-
-				const location = redirect.url.startsWith('/')
-					? new URL(applyBasePath(redirect.url, BASE_PATH), request.url).toString()
-					: redirect.url
-
-				return Response.redirect(location, redirect.status)
-			}
+			if (isRedirect(err)) return redirectResponse(toRedirect(err), request)
 
 			if (request[Config.REQUEST_META_KEY].error || !isHttpException(err)) {
 				return null

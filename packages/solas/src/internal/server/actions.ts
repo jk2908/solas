@@ -10,6 +10,7 @@ import {
 
 import type { Solas } from '../../solas.js'
 import * as Config from '../../config.js'
+import { isRedirect, toRedirect, toRedirectLike } from '../navigation/redirect.js'
 import { CsrfConfig, enforce } from './csrf.js'
 
 /**
@@ -81,7 +82,23 @@ export async function processActionRequest(
 			const data = await action.apply(null, args)
 			returnValue = { ok: true, data }
 		} catch (err) {
-			returnValue = { ok: false, data: err }
+			// redirects are control flow, not action errors. A plain object can
+			// cross the RSC boundary, so the browser can perform the navigation.
+			if (isRedirect(err)) {
+				const redirect = toRedirect(err)
+				const data = toRedirectLike(redirect)
+
+				// Server Actions default to a push entry, unlike page redirects
+				returnValue = {
+					ok: false,
+					data: {
+						...data,
+						type: redirect.typeExplicit ? redirect.type : 'push',
+					},
+				}
+			} else {
+				returnValue = { ok: false, data: err }
+			}
 		}
 	} else {
 		// otherwise server function is called via

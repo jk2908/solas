@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+### Breaking
+
+- `redirect(url, status)` now takes options: `redirect(url, { status, type })`.
+
 ### Features
 
 - Added a Vercel adapter that writes a Build Output with static client assets and a Node function running the Solas runtime.
+- `redirect()` now returns a real HTTP redirect when rendering has not started streaming, including RSC navigation. Server Actions navigate on the client when JavaScript is available, and form submissions use a `303` redirect.
 
 ### Fixes
 
