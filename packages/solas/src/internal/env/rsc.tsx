@@ -343,6 +343,7 @@ async function createPayload({
 			type: 'ppr' as const,
 			segment: 'shell' as const,
 			getRedirect: () => undefined,
+			setRedirect: () => {},
 		}
 	}
 
@@ -407,6 +408,7 @@ async function createPayload({
 			type: routeType,
 			segment: false,
 			getRedirect: () => undefined,
+			setRedirect: () => {},
 		}
 	}
 
@@ -492,6 +494,9 @@ async function createPayload({
 			type: routeType,
 			segment: patchSegment ? ('patch' as const) : false,
 			getRedirect: () => context.redirect,
+			setRedirect: (redirect: Redirect) => {
+				context.redirect = redirect
+			},
 		}
 	} catch (err) {
 		logger.error('Failed to render the RSC payload', err)
@@ -550,6 +555,9 @@ async function createPayload({
 			type: routeType,
 			segment: false,
 			getRedirect: () => context.redirect,
+			setRedirect: (redirect: Redirect) => {
+				context.redirect = redirect
+			},
 		}
 	}
 }
@@ -823,6 +831,7 @@ export function createHandler(
 			type,
 			segment,
 			getRedirect,
+			setRedirect,
 		} = await createPayload({
 			request,
 			resolver,
@@ -980,7 +989,18 @@ export function createHandler(
 					const resumeStream = await mod.resume(stream, postponedState, {
 						nonce: effectiveNonce,
 						injectPayload: false,
+						onRedirect: setRedirect,
 					})
+
+					// a client component can report its redirect from the SSR render
+					// after the resume stream has been created
+					await new Promise(resolve => setTimeout(resolve, 0))
+
+					const resumedRedirect = getRedirect()
+					if (resumedRedirect) {
+						void resumeStream.cancel().catch(() => {})
+						return redirectResponse(resumedRedirect, request)
+					}
 
 					const body = prelude
 						? Prerender.composePreludeAndResume(prelude, resumeStream, effectiveNonce)
@@ -1001,7 +1021,17 @@ export function createHandler(
 				formState: opts.formState,
 				nonce: effectiveNonce,
 				ppr: runtimePpr,
+				onRedirect: setRedirect,
 			})
+
+			// allow an SSR client-component redirect to mark the request
+			await new Promise(resolve => setTimeout(resolve, 0))
+
+			const redirect = getRedirect()
+			if (redirect) {
+				void htmlStream.cancel().catch(() => {})
+				return redirectResponse(redirect, request)
+			}
 
 			return new Response(htmlStream, {
 				headers: {
@@ -1020,7 +1050,16 @@ export function createHandler(
 					formState: opts.formState,
 					nonce: effectiveNonce,
 					ppr: false,
+					onRedirect: setRedirect,
 				})
+
+				await new Promise(resolve => setTimeout(resolve, 0))
+
+				const retriedRedirect = getRedirect()
+				if (retriedRedirect) {
+					void retriedHtmlStream.cancel().catch(() => {})
+					return redirectResponse(retriedRedirect, request)
+				}
 
 				return new Response(retriedHtmlStream, {
 					headers: {

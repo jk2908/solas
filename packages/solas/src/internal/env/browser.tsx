@@ -57,22 +57,22 @@ export async function browser(config: BrowserConfig = {}) {
 		payloadSetter.current = setPayloadInTransition
 
 		return (
-			<RedirectBoundary>
-				<BrowserRouterProvider
-					setPayload={setPayloadInTransition}
-					isNavigating={isPending}
-					url={p.url}
-					metadata={p.metadata}
-					clientCss={p.clientCss}
-					clientJs={p.clientJs}
-					segments={p.segments}
-					params={p.params}
-					config={config}>
+			<BrowserRouterProvider
+				setPayload={setPayloadInTransition}
+				isNavigating={isPending}
+				url={p.url}
+				metadata={p.metadata}
+				clientCss={p.clientCss}
+				clientJs={p.clientJs}
+				segments={p.segments}
+				params={p.params}
+				config={config}>
+				<RedirectBoundary browser key={`${p.url.pathname}${p.url.search ?? ''}`}>
 					<ErrorBoundary fallback={null}>
 						<Suspense fallback={null}>{p.root}</Suspense>
 					</ErrorBoundary>
-				</BrowserRouterProvider>
-			</RedirectBoundary>
+				</RedirectBoundary>
+			</BrowserRouterProvider>
 		)
 	}
 
