@@ -29,6 +29,7 @@ import { isRedirect, toRedirect } from '../navigation/redirect.js'
 const logger = createLogger('hmr')
 import { ErrorBoundary } from '../ui/error-boundary.js'
 import { rscStream } from './flight.js'
+import { isKnownError } from './utils.js'
 
 /**
  * Browser RSC hydration entry point.
@@ -135,6 +136,10 @@ export async function browser(config: BrowserConfig = {}) {
 			</StrictMode>,
 			{
 				formState: payload.formState,
+				onCaughtError(error) {
+					if (isKnownError(error)) return
+					logger.error('Error caught by a boundary', error)
+				},
 			},
 		)
 	})
