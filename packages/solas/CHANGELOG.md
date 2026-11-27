@@ -9,6 +9,7 @@
 ### Fixes
 
 - Fully prerendered routes now emit an RSC payload alongside their HTML, so client navigations reuse the build-time content on every runtime instead of rendering the route again.
+- Client navigations now accept RSC responses with error statuses, so custom 404 pages render instead of failing with an invalid payload error.
 - Static responses now merge `Vary: Accept` with `Vary: Accept-Encoding` when precompression is enabled.
 
 ## 0.26.0

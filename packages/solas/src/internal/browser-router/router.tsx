@@ -110,14 +110,18 @@ function readRouteType(res: Response) {
  * Navigation can await `payload` for an immediate render, while cache
  * promotion can await `bytes` without delaying the UI.
  */
-function decodeRscResponse(res: Response) {
+export function decodeRscResponse(res: Response) {
 	const type = readRouteType(res)
 	const segmentHeader = res.headers.get(`x-${Config.SLUG}-segment`)
 	const segment =
 		segmentHeader === 'shell' || segmentHeader === 'patch' ? segmentHeader : null
 
-	// null-body responses have nothing to decode or cache
-	if (res.status === 204 || !res.ok || !res.body) return null
+	// error statuses can still carry a valid RSC tree, including custom 404
+	// boundaries, so only reject responses that are not RSC at all
+	const contentType = res.headers.get('content-type') ?? ''
+	if (res.status === 204 || !res.body || !contentType.includes('text/x-component')) {
+		return null
+	}
 
 	let byteCount = 0
 	let finish: () => void
