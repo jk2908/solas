@@ -27,23 +27,25 @@ type Opts = {
 
 const logger = createLogger('ssr')
 
-function noteRedirect(err: unknown, onRedirect?: (redirect: Redirect) => void) {
-	if (!isRedirect(err)) return false
-	onRedirect?.(toRedirect(err))
-	return true
+function handleRenderError(
+	err: unknown,
+	onRedirect: ((redirect: Redirect) => void) | undefined,
+	message: string,
+) {
+	if (isRedirect(err)) onRedirect?.(toRedirect(err))
+
+	const digest = getKnownDigest(err)
+	if (digest) return digest
+	if (isKnownError(err)) return
+
+	logger.error(message, err)
 }
 
-function A({
-	payloadPromise,
-	onRedirect,
-}: {
-	payloadPromise: Promise<RscPayload>
-	onRedirect?: (redirect: Redirect) => void
-}) {
+function A({ payloadPromise }: { payloadPromise: Promise<RscPayload> }) {
 	const payload = use(payloadPromise)
 
 	return (
-		<RedirectBoundary onRedirect={onRedirect}>
+		<RedirectBoundary>
 			<BrowserRouterProvider
 				url={payload.url}
 				metadata={payload.metadata}
@@ -75,55 +77,27 @@ async function ssr(rscStream: ReadableStream<Uint8Array>, opts: Opts = {}) {
 	// dynamic content is streamed via suspense
 	// rsc payload is injected after
 	if (ppr) {
-		const { prelude } = await reactPrerender(
-			<A payloadPromise={payloadPromise} onRedirect={opts.onRedirect} />,
-			{
-				bootstrapScriptContent,
-				// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
-				nonce: nonce ? { script: nonce, style: nonce } : undefined,
-				onError(err) {
-					if (noteRedirect(err, opts.onRedirect)) {
-						const digest = getKnownDigest(err)
-						if (digest) return digest
-						return
-					}
-
-					const digest = getKnownDigest(err)
-
-					if (digest) return digest
-					if (isKnownError(err)) return
-
-					logger.error('Failed to render the PPR prelude', err)
-				},
+		const { prelude } = await reactPrerender(<A payloadPromise={payloadPromise} />, {
+			bootstrapScriptContent,
+			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
+			nonce: nonce ? { script: nonce, style: nonce } : undefined,
+			onError(err) {
+				return handleRenderError(err, opts.onRedirect, 'Failed to render the PPR prelude')
 			},
-		)
+		})
 
 		return prelude.pipeThrough(injectPayload(s2, { nonce }))
 	}
 
-	const htmlStream = await renderToReadableStream(
-		<A payloadPromise={payloadPromise} onRedirect={opts.onRedirect} />,
-		{
-			bootstrapScriptContent,
-			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
-			nonce: { script: nonce, style: nonce },
-			formState,
-			onError(err) {
-				if (noteRedirect(err, opts.onRedirect)) {
-					const digest = getKnownDigest(err)
-					if (digest) return digest
-					return
-				}
-
-				const digest = getKnownDigest(err)
-
-				if (digest) return digest
-				if (isKnownError(err)) return
-
-				logger.error('Failed to render the page', err)
-			},
+	const htmlStream = await renderToReadableStream(<A payloadPromise={payloadPromise} />, {
+		bootstrapScriptContent,
+		// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
+		nonce: { script: nonce, style: nonce },
+		formState,
+		onError(err) {
+			return handleRenderError(err, opts.onRedirect, 'Failed to render the page')
 		},
-	)
+	})
 
 	return htmlStream.pipeThrough(injectPayload(s2, { nonce }))
 }
@@ -160,7 +134,7 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 		}, 0)
 
 		const { prelude, postponed } = await reactPrerender(
-			<A payloadPromise={payloadPromise} onRedirect={opts.onRedirect} />,
+			<A payloadPromise={payloadPromise} />,
 			{
 				bootstrapScriptContent,
 				signal: controller.signal,
@@ -211,22 +185,19 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 		}
 	}
 
-	const stream = await renderToReadableStream(
-		<A payloadPromise={payloadPromise} onRedirect={opts.onRedirect} />,
-		{
-			bootstrapScriptContent,
-			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
-			nonce: { script: nonce, style: nonce },
-			onError(err) {
-				const digest = getKnownDigest(err)
+	const stream = await renderToReadableStream(<A payloadPromise={payloadPromise} />, {
+		bootstrapScriptContent,
+		// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
+		nonce: { script: nonce, style: nonce },
+		onError(err) {
+			const digest = getKnownDigest(err)
 
-				if (digest) return digest
-				if (isKnownError(err)) return
+			if (digest) return digest
+			if (isKnownError(err)) return
 
-				logger.error('Failed to prerender the page', err)
-			},
+			logger.error('Failed to prerender the page', err)
 		},
-	)
+	})
 
 	await stream.allReady
 
@@ -251,24 +222,13 @@ async function resume(
 	const payloadPromise: Promise<RscPayload> = createFromReadableStream<RscPayload>(s1)
 
 	const htmlStream = await reactResume(
-		<A payloadPromise={payloadPromise} onRedirect={opts.onRedirect} />,
+		<A payloadPromise={payloadPromise} />,
 		postponedState as never,
 		{
 			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
 			nonce: opts.nonce ? { script: opts.nonce, style: opts.nonce } : undefined,
 			onError(err) {
-				if (noteRedirect(err, opts.onRedirect)) {
-					const digest = getKnownDigest(err)
-					if (digest) return digest
-					return
-				}
-
-				const digest = getKnownDigest(err)
-
-				if (digest) return digest
-				if (isKnownError(err)) return
-
-				logger.error('Failed to resume the PPR shell', err)
+				return handleRenderError(err, opts.onRedirect, 'Failed to resume the PPR shell')
 			},
 		},
 	)

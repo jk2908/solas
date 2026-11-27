@@ -1,15 +1,14 @@
 'use client'
 
-import { Component } from 'react'
+import { Component, useEffect } from 'react'
 
 import type { BoundaryError } from '../boundary-error.js'
-import * as Events from '../../events.js'
+import { useRouter } from '../browser-router/use-router.js'
 import { isRedirect, toRedirect, type Redirect } from './redirect.js'
 
 export type Props = {
 	fallback: ((error: BoundaryError) => React.ReactNode) | React.ReactNode
 	children: React.ReactNode
-	onRedirect?: (redirect: Redirect) => void
 }
 
 class Boundary extends Component<
@@ -39,37 +38,31 @@ class Boundary extends Component<
 	}
 }
 
+function BrowserRedirect({ redirect }: { redirect: Redirect }) {
+	const router = useRouter()
+
+	useEffect(() => {
+		void router.go(redirect.url, { replace: redirect.type !== 'push' })
+	}, [redirect, router])
+
+	return null
+}
+
 /**
- * A component that catches redirect errors in its child component tree and performs
- * a client-side redirect using a meta refresh tag.
+ * A component that catches redirect errors in its child component tree. On the
+ * server it leaves a meta refresh for streaming responses; in the browser it
+ * hands the redirect to the router.
  */
-export function RedirectBoundary({
-	children,
-	onRedirect,
-	browser = false,
-}: {
-	children: React.ReactNode
-	onRedirect?: (redirect: Redirect) => void
-	browser?: boolean
-}) {
+export function RedirectBoundary({ children }: { children: React.ReactNode }) {
 	return (
 		<Boundary
-			onRedirect={onRedirect}
 			fallback={err => {
 				if (!isRedirect(err)) throw err
 
 				const redirect = toRedirect(err)
 
-				onRedirect?.(redirect)
-
-				if (browser) {
-					window.dispatchEvent(
-						new CustomEvent(Events.REDIRECT, {
-							detail: { url: redirect.url, type: redirect.type },
-						}),
-					)
-
-					return null
+				if (typeof window !== 'undefined') {
+					return <BrowserRedirect redirect={redirect} />
 				}
 
 				return <meta httpEquiv="refresh" content={`0;url=${redirect.url}`} />

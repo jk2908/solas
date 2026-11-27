@@ -231,6 +231,10 @@ function toClientAsset(relativePath: string): AssetRef | Response {
 	}
 }
 
+type RedirectState = {
+	current?: Redirect
+}
+
 /**
  * Create the streamed RSC payload and response metadata for a single request.
  * Resolves the route match, collects metadata, and returns the stream,
@@ -265,6 +269,7 @@ async function createPayload({
 	effectivePrerenderMode?: Route.PrerenderMode
 	invalidatedPaths?: { path: string; scope: 'page' | 'layout' }[]
 }) {
+	const redirectState: RedirectState = {}
 	const prerender = request.headers.get(`x-${Config.SLUG}-prerender`) === '1'
 	const url = new URL(request.url)
 	const routedPath = stripBasePath(url.pathname, BASE_PATH) ?? url.pathname
@@ -277,9 +282,11 @@ async function createPayload({
 		request[Config.REQUEST_META_KEY].error,
 	)
 	const prefetch = request.headers.get(`x-${Config.SLUG}-prefetch`) === '1'
+
 	const routerState = parseRouterState(
 		request.headers.get(`x-${Config.SLUG}-router-state`),
 	)
+
 	const segmentType = request.headers.get(`x-${Config.SLUG}-segment`)
 	const shellSegment = segmentType === 'shell'
 	const patchSegment = segmentType === 'patch'
@@ -327,6 +334,7 @@ async function createPayload({
 	// completed build shells already contain the static layouts, page content
 	// and suspended fallbacks, so navigations can commit them immediately
 	const shellArtifact = match && shell ? await loadShell(pathname) : null
+
 	if (shellArtifact) {
 		const encoder = new TextEncoder()
 
@@ -342,8 +350,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: 'ppr' as const,
 			segment: 'shell' as const,
-			getRedirect: () => undefined,
-			setRedirect: () => {},
+			redirectState,
 		}
 	}
 
@@ -407,8 +414,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
-			getRedirect: () => undefined,
-			setRedirect: () => {},
+			redirectState,
 		}
 	}
 
@@ -423,6 +429,7 @@ async function createPayload({
 			}) ?? []),
 		)
 		.run()
+
 	const error = match.error ? toHttpExceptionLike(match.error) : undefined
 
 	const root = (
@@ -472,9 +479,8 @@ async function createPayload({
 		cache: {},
 		nonce: effectiveNonce,
 	}
-
 	function onRenderError(err: unknown) {
-		if (isRedirect(err)) context.redirect = toRedirect(err)
+		if (isRedirect(err)) redirectState.current = toRedirect(err)
 		return onError(err)
 	}
 
@@ -493,10 +499,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: patchSegment ? ('patch' as const) : false,
-			getRedirect: () => context.redirect,
-			setRedirect: (redirect: Redirect) => {
-				context.redirect = redirect
-			},
+			redirectState,
 		}
 	} catch (err) {
 		logger.error('Failed to render the RSC payload', err)
@@ -554,10 +557,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
-			getRedirect: () => context.redirect,
-			setRedirect: (redirect: Redirect) => {
-				context.redirect = redirect
-			},
+			redirectState,
 		}
 	}
 }
@@ -686,12 +686,13 @@ export function createHandler(
 	 */
 	async function primeRedirect(
 		stream: ReadableStream<Uint8Array>,
-		getRedirect: () => Redirect | undefined,
+		redirectState: RedirectState,
 	) {
-		const redirect = getRedirect()
+		const redirect = redirectState.current
 		if (redirect) return { stream, redirect }
 
 		const reader = stream.getReader()
+
 		const first = await reader.read().catch(err => {
 			reader.releaseLock()
 			throw err
@@ -705,7 +706,7 @@ export function createHandler(
 						controller.close()
 					},
 				}),
-				redirect: getRedirect(),
+				redirect: redirectState.current,
 			}
 		}
 
@@ -713,7 +714,7 @@ export function createHandler(
 		// chunk before checking whether the page marked a redirect
 		await new Promise(resolve => setTimeout(resolve, 0))
 
-		const marked = getRedirect()
+		const marked = redirectState.current
 		if (marked) {
 			await reader.cancel()
 			return {
@@ -823,6 +824,7 @@ export function createHandler(
 		const requestPathname = new URL(request.url).pathname
 		const requestLookupPath = normaliseTrailingSlash(requestPathname, prerenderPathMode)
 		const effectivePrerenderMode = runtimeManifest?.artifacts[requestLookupPath]?.mode
+
 		const {
 			stream: rscStream,
 			status,
@@ -830,8 +832,7 @@ export function createHandler(
 			nonce: effectiveNonce,
 			type,
 			segment,
-			getRedirect,
-			setRedirect,
+			redirectState,
 		} = await createPayload({
 			request,
 			resolver,
@@ -848,7 +849,7 @@ export function createHandler(
 			invalidatedPaths,
 		})
 
-		const primed = await primeRedirect(await rscStream, getRedirect)
+		const primed = await primeRedirect(await rscStream, redirectState)
 		const stream = primed.stream
 
 		if (primed.redirect) {
@@ -970,6 +971,16 @@ export function createHandler(
 			}
 		}
 
+		async function settleRenderedRedirect(stream: ReadableStream<Uint8Array>) {
+			await new Promise(resolve => setTimeout(resolve, 0))
+
+			const redirect = redirectState.current
+			if (!redirect) return null
+
+			void stream.cancel().catch(() => {})
+			return redirectResponse(redirect, request)
+		}
+
 		try {
 			const artifactEntry = runtimePpr
 				? (runtimeManifest?.artifacts[lookupPath] ?? null)
@@ -989,18 +1000,13 @@ export function createHandler(
 					const resumeStream = await mod.resume(stream, postponedState, {
 						nonce: effectiveNonce,
 						injectPayload: false,
-						onRedirect: setRedirect,
+						onRedirect: redirect => {
+							redirectState.current = redirect
+						},
 					})
 
-					// a client component can report its redirect from the SSR render
-					// after the resume stream has been created
-					await new Promise(resolve => setTimeout(resolve, 0))
-
-					const resumedRedirect = getRedirect()
-					if (resumedRedirect) {
-						void resumeStream.cancel().catch(() => {})
-						return redirectResponse(resumedRedirect, request)
-					}
+					const redirect = await settleRenderedRedirect(resumeStream)
+					if (redirect) return redirect
 
 					const body = prelude
 						? Prerender.composePreludeAndResume(prelude, resumeStream, effectiveNonce)
@@ -1021,17 +1027,13 @@ export function createHandler(
 				formState: opts.formState,
 				nonce: effectiveNonce,
 				ppr: runtimePpr,
-				onRedirect: setRedirect,
+				onRedirect: redirect => {
+					redirectState.current = redirect
+				},
 			})
 
-			// allow an SSR client-component redirect to mark the request
-			await new Promise(resolve => setTimeout(resolve, 0))
-
-			const redirect = getRedirect()
-			if (redirect) {
-				void htmlStream.cancel().catch(() => {})
-				return redirectResponse(redirect, request)
-			}
+			const redirect = await settleRenderedRedirect(htmlStream)
+			if (redirect) return redirect
 
 			return new Response(htmlStream, {
 				headers: {
@@ -1050,16 +1052,13 @@ export function createHandler(
 					formState: opts.formState,
 					nonce: effectiveNonce,
 					ppr: false,
-					onRedirect: setRedirect,
+					onRedirect: redirect => {
+						redirectState.current = redirect
+					},
 				})
 
-				await new Promise(resolve => setTimeout(resolve, 0))
-
-				const retriedRedirect = getRedirect()
-				if (retriedRedirect) {
-					void retriedHtmlStream.cancel().catch(() => {})
-					return redirectResponse(retriedRedirect, request)
-				}
+				const redirect = await settleRenderedRedirect(retriedHtmlStream)
+				if (redirect) return redirect
 
 				return new Response(retriedHtmlStream, {
 					headers: {
