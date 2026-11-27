@@ -15,7 +15,7 @@ vi.mock('@vitejs/plugin-rsc/rsc', () => ({
 import type { RuntimeConfig } from '../../../../src/types.js'
 import * as Config from '../../../../src/config.js'
 import { createHandler } from '../../../../src/internal/env/rsc.js'
-import { redirect } from '../../../../src/internal/navigation/redirect.js'
+import { Redirect } from '../../../../src/internal/navigation/redirect.js'
 import { createSegment } from '../../../utils.js'
 
 const config = {
@@ -209,8 +209,13 @@ describe('createHandler', () => {
 	})
 
 	it('returns an HTTP redirect when a page redirects before streaming', async () => {
-		vi.mocked(renderToReadableStream).mockImplementationOnce(() => {
-			redirect('/target')
+		vi.mocked(renderToReadableStream).mockImplementationOnce((_payload, options) => {
+			options?.onError?.(new Redirect('/target'))
+			return new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.close()
+				},
+			})
 		})
 
 		const handler = createHandler(

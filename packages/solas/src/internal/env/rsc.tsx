@@ -30,12 +30,7 @@ import {
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
-import {
-	isRedirect,
-	setRedirectHandler,
-	toRedirect,
-	type Redirect,
-} from '../navigation/redirect.js'
+import { isRedirect, toRedirect, type Redirect } from '../navigation/redirect.js'
 import * as Prerender from '../prerender.js'
 import { Tree } from '../render/tree.js'
 import { Resolver } from '../resolver.js'
@@ -476,11 +471,16 @@ async function createPayload({
 		nonce: effectiveNonce,
 	}
 
+	function onRenderError(err: unknown) {
+		if (isRedirect(err)) context.redirect = toRedirect(err)
+		return onError(err)
+	}
+
 	try {
 		const stream = RequestContext.write(context, () =>
 			renderToReadableStream(rscPayload, {
 				temporaryReferences,
-				onError,
+				onError: onRenderError,
 			}),
 		)
 
@@ -570,13 +570,6 @@ export function createHandler(
 	importMap: ImportMap,
 	options: HandlerOptions = {},
 ) {
-	// page renders run inside RequestContext, so redirect() can mark the active
-	// request before throwing without the response layer inspecting RSC chunks
-	setRedirectHandler(redirect => {
-		const context = RequestContext.get()
-		if (context) context.redirect = redirect
-	})
-
 	const assets = options.assets ?? nodeAssets
 	const runtimeManifest = options.runtimeManifest ?? null
 	const clientCssByRoute =

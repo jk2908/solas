@@ -61,16 +61,6 @@ export class Redirect extends Error {
 
 export const REDIRECT_DIGEST_PREFIX = 'REDIRECT'
 
-type RedirectHandler = (redirect: Redirect) => void
-let redirectHandler: RedirectHandler | undefined
-
-/**
- * Register a server-side observer for redirects. Client bundles do not set one.
- */
-export function setRedirectHandler(handler: RedirectHandler | undefined) {
-	redirectHandler = handler
-}
-
 /**
  * Validate a url for use in the redirect() function.
  */
@@ -194,9 +184,5 @@ export function toRedirectLike(error: Redirect | Error): RedirectLike {
  * @param options - The HTTP status and browser-history type for the redirect.
  */
 export function redirect(url: string, options: RedirectOptions = {}): never {
-	const redirect = new Redirect(url, options)
-
-	redirectHandler?.(redirect)
-
-	throw redirect
+	throw new Redirect(url, options)
 }
