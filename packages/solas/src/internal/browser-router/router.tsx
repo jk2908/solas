@@ -12,7 +12,7 @@ import {
 import { createFromReadableStream } from '@vitejs/plugin-rsc/browser'
 
 import { getDocumentNonce } from '../../utils/get-document-nonce.js'
-import { Logger, createLogger } from '../../utils/logger.js'
+import { createLogger, Logger } from '../../utils/logger.js'
 
 import type { BrowserConfig } from '../../types.js'
 import type { RscPayload } from '../env/rsc.js'
@@ -515,6 +515,13 @@ export function BrowserRouterProvider({
 						},
 						signal: ctrl.signal,
 					})
+
+					// a redirected patch is not a patch payload; let the outer
+					// navigation follow the final URL instead of leaving the shell
+					if (res.redirected) {
+						return BrowserRouter.toCacheKey(res.url, window.location.origin) ?? undefined
+					}
+
 					const decoded = decodeRscResponse(res)
 
 					if (!decoded || decoded.segment !== 'patch') {
@@ -584,8 +591,10 @@ export function BrowserRouterProvider({
 
 							if (isShell) {
 								setPayload?.(cachedPayload)
+
 								try {
-									await loadSegmentPatch()
+									const redirect = await loadSegmentPatch()
+									if (redirect) return go(redirect, { replace: true })
 								} catch {
 									// keep the static shell rendered if the page segment fails
 									setSegmentPage(null)
@@ -632,7 +641,8 @@ export function BrowserRouterProvider({
 						setPayload?.(loadedPayload)
 
 						try {
-							await loadSegmentPatch()
+							const redirect = await loadSegmentPatch()
+							if (redirect) return go(redirect, { replace: true })
 						} catch {
 							// keep the static shell rendered if the page segment fails
 							setSegmentPage(null)
