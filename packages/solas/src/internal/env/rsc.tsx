@@ -235,6 +235,14 @@ type RedirectState = {
 	current?: Redirect
 }
 
+type StatusState = {
+	current: number
+}
+
+type GenericErrorState = {
+	current?: HttpException
+}
+
 /**
  * Create the streamed RSC payload and response metadata for a single request.
  * Resolves the route match, collects metadata, and returns the stream,
@@ -270,6 +278,8 @@ async function createPayload({
 	invalidatedPaths?: { path: string; scope: 'page' | 'layout' }[]
 }) {
 	const redirectState: RedirectState = {}
+	const statusState: StatusState = { current: 200 }
+	const genericErrorState: GenericErrorState = {}
 	const prerender = request.headers.get(`x-${Config.SLUG}-prerender`) === '1'
 	const url = new URL(request.url)
 	const routedPath = stripBasePath(url.pathname, BASE_PATH) ?? url.pathname
@@ -345,12 +355,13 @@ async function createPayload({
 					controller.close()
 				},
 			}),
-			status: 200,
+			statusState,
 			ppr: true,
 			nonce: effectiveNonce,
 			type: 'ppr' as const,
 			segment: 'shell' as const,
 			redirectState,
+			genericErrorState,
 		}
 	}
 
@@ -358,6 +369,7 @@ async function createPayload({
 	// has been found, and we should server render a default
 	// error screen
 	if (!match) {
+		statusState.current = 404
 		const error = toHttpExceptionLike(
 			request[Config.REQUEST_META_KEY].error ?? new HttpException(404, 'Not found'),
 		)
@@ -409,12 +421,13 @@ async function createPayload({
 						onError,
 					}),
 			),
-			status: 404,
+			statusState,
 			ppr: false,
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
 			redirectState,
+			genericErrorState,
 		}
 	}
 
@@ -472,7 +485,7 @@ async function createPayload({
 		},
 	}
 
-	const status = isHttpException(match.error) ? match.error.status : 200
+	statusState.current = isHttpException(match.error) ? match.error.status : 200
 	const context: RequestContextValue = {
 		request,
 		prerender: prerender ? (ppr ? 'ppr' : 'full') : null,
@@ -481,6 +494,12 @@ async function createPayload({
 	}
 	function onRenderError(err: unknown) {
 		if (isRedirect(err)) redirectState.current = toRedirect(err)
+		else if (isHttpException(err)) statusState.current = toHttpException(err).status
+		else if (!isKnownError(err) && !Prerender.isPostponed(err)) {
+			statusState.current = 500
+			genericErrorState.current = toHttpException(err)
+		}
+
 		return onError(err)
 	}
 
@@ -494,15 +513,17 @@ async function createPayload({
 
 		return {
 			stream,
-			status,
+			statusState,
 			ppr,
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: patchSegment ? ('patch' as const) : false,
 			redirectState,
+			genericErrorState,
 		}
 	} catch (err) {
 		logger.error('Failed to render the RSC payload', err)
+		statusState.current = 500
 
 		const title =
 			err instanceof Error
@@ -552,12 +573,13 @@ async function createPayload({
 					},
 				),
 			),
-			status: 500,
+			statusState,
 			ppr: false,
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
 			redirectState,
+			genericErrorState,
 		}
 	}
 }
@@ -825,37 +847,52 @@ export function createHandler(
 		const requestLookupPath = normaliseTrailingSlash(requestPathname, prerenderPathMode)
 		const effectivePrerenderMode = runtimeManifest?.artifacts[requestLookupPath]?.mode
 
+		const loadPayload = () =>
+			createPayload({
+				request,
+				resolver,
+				loadShell,
+				loadDynamicLayouts,
+				baseMetadata: config.metadata,
+				returnValue: opts.returnValue,
+				formState: opts.formState,
+				temporaryReferences: opts.temporaryReferences,
+				nonce,
+				clientCssByRoute,
+				clientJsByRoute,
+				effectivePrerenderMode,
+				invalidatedPaths,
+			})
+
+		let payload = await loadPayload()
+		let primed = await primeRedirect(await payload.stream, payload.redirectState)
+
+		// a generic render failure has no HTTP boundary by default. Retry once
+		// with a 500 attached so the tree can select the nearest five-hundred
+		// boundary, or the default error screen when none exists.
+		if (payload.genericErrorState.current) {
+			void primed.stream.cancel().catch(() => {})
+			request[Config.REQUEST_META_KEY].error = payload.genericErrorState.current
+			payload = await loadPayload()
+			primed = await primeRedirect(await payload.stream, payload.redirectState)
+		}
+
 		const {
-			stream: rscStream,
-			status,
+			statusState,
 			ppr,
 			nonce: effectiveNonce,
 			type,
 			segment,
 			redirectState,
-		} = await createPayload({
-			request,
-			resolver,
-			loadShell,
-			loadDynamicLayouts,
-			baseMetadata: config.metadata,
-			returnValue: opts.returnValue,
-			formState: opts.formState,
-			temporaryReferences: opts.temporaryReferences,
-			nonce,
-			clientCssByRoute,
-			clientJsByRoute,
-			effectivePrerenderMode,
-			invalidatedPaths,
-		})
-
-		const primed = await primeRedirect(await rscStream, redirectState)
+		} = payload
 		const stream = primed.stream
 
 		if (primed.redirect) {
 			void stream.cancel().catch(() => {})
 			return redirectResponse(primed.redirect, request)
 		}
+
+		let status = statusState.current
 
 		if (nullBodyStatuses.has(status)) {
 			return new Response(null, {
@@ -889,35 +926,34 @@ export function createHandler(
 		async function tryErrorRecovery(err: unknown) {
 			if (isRedirect(err)) return redirectResponse(toRedirect(err), request)
 
-			if (request[Config.REQUEST_META_KEY].error || !isHttpException(err)) {
-				return null
-			}
+			if (request[Config.REQUEST_META_KEY].error) return null
 
-			// retry once with the surfaced HttpException attached so createPayload can
+			// retry once with the surfaced error attached so createPayload can
 			// rebuild the route through the nearest matching status boundary
 			request[Config.REQUEST_META_KEY].error = toHttpException(err)
 
 			try {
-				const { stream: retriedRscStream, status: retriedStatus } = await createPayload({
-					request,
-					resolver,
-					loadShell,
-					loadDynamicLayouts,
-					baseMetadata: config.metadata,
-					returnValue: opts.returnValue,
-					formState: opts.formState,
-					temporaryReferences: opts.temporaryReferences,
-					nonce,
-					clientCssByRoute,
-					clientJsByRoute,
-					effectivePrerenderMode,
-					invalidatedPaths,
-				})
+				const { stream: retriedRscStream, statusState: retriedStatusState } =
+					await createPayload({
+						request,
+						resolver,
+						loadShell,
+						loadDynamicLayouts,
+						baseMetadata: config.metadata,
+						returnValue: opts.returnValue,
+						formState: opts.formState,
+						temporaryReferences: opts.temporaryReferences,
+						nonce,
+						clientCssByRoute,
+						clientJsByRoute,
+						effectivePrerenderMode,
+						invalidatedPaths,
+					})
 
 				const retriedStream = await retriedRscStream
 
 				return {
-					retriedStatus,
+					retriedStatus: retriedStatusState.current,
 					retriedStream,
 				}
 			} finally {
@@ -963,7 +999,7 @@ export function createHandler(
 							'Content-Type': 'application/json; charset=utf-8',
 							Vary: 'accept',
 						},
-						status: recovered.retriedStatus,
+						status,
 					})
 				}
 
@@ -1003,11 +1039,15 @@ export function createHandler(
 						onRedirect: redirect => {
 							redirectState.current = redirect
 						},
+						onStatus: next => {
+							statusState.current = next
+						},
 					})
 
 					const redirect = await settleRenderedRedirect(resumeStream)
 					if (redirect) return redirect
 
+					status = statusState.current
 					const body = prelude
 						? Prerender.composePreludeAndResume(prelude, resumeStream, effectiveNonce)
 						: resumeStream
@@ -1030,11 +1070,15 @@ export function createHandler(
 				onRedirect: redirect => {
 					redirectState.current = redirect
 				},
+				onStatus: next => {
+					statusState.current = next
+				},
 			})
 
 			const redirect = await settleRenderedRedirect(htmlStream)
 			if (redirect) return redirect
 
+			status = statusState.current
 			return new Response(htmlStream, {
 				headers: {
 					'Cache-Control': 'private, no-store',
@@ -1055,18 +1099,22 @@ export function createHandler(
 					onRedirect: redirect => {
 						redirectState.current = redirect
 					},
+					onStatus: next => {
+						statusState.current = next
+					},
 				})
 
 				const redirect = await settleRenderedRedirect(retriedHtmlStream)
 				if (redirect) return redirect
 
+				status = statusState.current
 				return new Response(retriedHtmlStream, {
 					headers: {
 						'Cache-Control': 'private, no-store',
 						'Content-Type': 'text/html',
 						Vary: 'accept',
 					},
-					status: recovered.retriedStatus,
+					status,
 				})
 			}
 

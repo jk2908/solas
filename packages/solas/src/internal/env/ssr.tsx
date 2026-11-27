@@ -10,9 +10,15 @@ import { getVersion } from '../../utils/version.js'
 
 import type { RscPayload } from './rsc.js'
 import { BrowserRouterProvider } from '../browser-router/router.js'
+import {
+	isHttpException,
+	toHttpException,
+	toHttpExceptionLike,
+} from '../navigation/http-exception.js'
 import { RedirectBoundary } from '../navigation/redirect-boundary.js'
 import { isRedirect, toRedirect, type Redirect } from '../navigation/redirect.js'
 import * as Prerender from '../prerender.js'
+import DefaultErr from '../ui/defaults/error.js'
 import { ErrorBoundary } from '../ui/error-boundary.js'
 import { captureBuffered, completeShellPayload, injectPayload } from './flight.js'
 import { getKnownDigest, isKnownError } from './utils.js'
@@ -23,6 +29,7 @@ type Opts = {
 	ppr?: boolean
 	route?: string
 	onRedirect?: (redirect: Redirect) => void
+	onStatus?: (status: number) => void
 }
 
 const logger = createLogger('ssr')
@@ -30,9 +37,12 @@ const logger = createLogger('ssr')
 function handleRenderError(
 	err: unknown,
 	onRedirect: ((redirect: Redirect) => void) | undefined,
+	onStatus: ((status: number) => void) | undefined,
 	message: string,
 ) {
 	if (isRedirect(err)) onRedirect?.(toRedirect(err))
+	else if (isHttpException(err)) onStatus?.(toHttpException(err).status)
+	else if (!isKnownError(err)) onStatus?.(500)
 
 	const digest = getKnownDigest(err)
 	if (digest) return digest
@@ -53,7 +63,10 @@ function A({ payloadPromise }: { payloadPromise: Promise<RscPayload> }) {
 				clientJs={payload.clientJs}
 				segments={payload.segments}
 				params={payload.params}>
-				<ErrorBoundary fallback={null}>
+				<ErrorBoundary
+					fallback={err => (
+						<DefaultErr error={toHttpExceptionLike(toHttpException(err))} />
+					)}>
 					<Suspense fallback={null}>{payload.root}</Suspense>
 				</ErrorBoundary>
 			</BrowserRouterProvider>
@@ -82,7 +95,12 @@ async function ssr(rscStream: ReadableStream<Uint8Array>, opts: Opts = {}) {
 			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
 			nonce: nonce ? { script: nonce, style: nonce } : undefined,
 			onError(err) {
-				return handleRenderError(err, opts.onRedirect, 'Failed to render the PPR prelude')
+				return handleRenderError(
+					err,
+					opts.onRedirect,
+					opts.onStatus,
+					'Failed to render the PPR prelude',
+				)
 			},
 		})
 
@@ -95,7 +113,12 @@ async function ssr(rscStream: ReadableStream<Uint8Array>, opts: Opts = {}) {
 		nonce: { script: nonce, style: nonce },
 		formState,
 		onError(err) {
-			return handleRenderError(err, opts.onRedirect, 'Failed to render the page')
+			return handleRenderError(
+				err,
+				opts.onRedirect,
+				opts.onStatus,
+				'Failed to render the page',
+			)
 		},
 	})
 
@@ -216,7 +239,9 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 async function resume(
 	rscStream: ReadableStream<Uint8Array>,
 	postponedState: unknown,
-	opts: Pick<Opts, 'nonce' | 'onRedirect'> & { injectPayload?: boolean } = {},
+	opts: Pick<Opts, 'nonce' | 'onRedirect' | 'onStatus'> & {
+		injectPayload?: boolean
+	} = {},
 ) {
 	const [s1, s2] = rscStream.tee()
 	const payloadPromise: Promise<RscPayload> = createFromReadableStream<RscPayload>(s1)
@@ -228,7 +253,12 @@ async function resume(
 			// @ts-expect-error React 19 accepts the object form; @types/react-dom declares only string
 			nonce: opts.nonce ? { script: opts.nonce, style: opts.nonce } : undefined,
 			onError(err) {
-				return handleRenderError(err, opts.onRedirect, 'Failed to resume the PPR shell')
+				return handleRenderError(
+					err,
+					opts.onRedirect,
+					opts.onStatus,
+					'Failed to resume the PPR shell',
+				)
 			},
 		},
 	)
