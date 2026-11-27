@@ -860,11 +860,14 @@ export function BrowserRouterProvider({
 		function onRedirect(event: Event) {
 			if (!(event instanceof CustomEvent)) return
 
-			const detail = event.detail as { url?: unknown; type?: unknown } | null
+			const detail: unknown = event.detail
 
-			if (!detail || typeof detail.url !== 'string') return
+			if (typeof detail !== 'object' || detail === null || !('url' in detail)) return
+			if (typeof detail.url !== 'string') return
 
-			void go(detail.url, { replace: detail.type !== 'push' })
+			void go(detail.url, {
+				replace: 'type' in detail ? detail.type !== 'push' : true,
+			})
 		}
 
 		window.addEventListener(Events.REDIRECT, onRedirect)

@@ -2,6 +2,7 @@ import * as Context from '../../utils/context.js'
 import type { Cookies } from '../../utils/cookies.js'
 
 import type { Solas } from '../../solas.js'
+import type { Redirect } from '../navigation/redirect.js'
 
 export type RequestCache = {
 	cookies?: Readonly<ReturnType<typeof Cookies.parse>>
@@ -9,9 +10,12 @@ export type RequestCache = {
 	url?: URL
 }
 
-export const RequestContext = Context.create<{
+export type RequestContextValue = {
 	request: Solas.Request
 	prerender: 'ppr' | 'full' | null
 	cache: RequestCache
 	nonce?: string
-}>('request')
+	redirect?: Redirect
+}
+
+export const RequestContext = Context.create<RequestContextValue>('request')

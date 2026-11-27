@@ -30,7 +30,12 @@ import {
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
-import { isRedirect, toRedirect, type Redirect } from '../navigation/redirect.js'
+import {
+	isRedirect,
+	setRedirectHandler,
+	toRedirect,
+	type Redirect,
+} from '../navigation/redirect.js'
 import * as Prerender from '../prerender.js'
 import { Tree } from '../render/tree.js'
 import { Resolver } from '../resolver.js'
@@ -39,7 +44,7 @@ import { takeFirst } from '../server/csrf.js'
 import { createHeaderResolver } from '../server/headers.js'
 import { getRevalidatedPaths, withRevalidations } from '../server/revalidate.js'
 import DefaultErr from '../ui/defaults/error.js'
-import { RequestContext } from './request-context.js'
+import { RequestContext, type RequestContextValue } from './request-context.js'
 import { getKnownDigest, isKnownError } from './utils.js'
 
 export { loadManifest } from '../../manifest.js'
@@ -342,6 +347,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: 'ppr' as const,
 			segment: 'shell' as const,
+			getRedirect: () => undefined,
 		}
 	}
 
@@ -405,6 +411,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
+			getRedirect: () => undefined,
 		}
 	}
 
@@ -462,20 +469,19 @@ async function createPayload({
 	}
 
 	const status = isHttpException(match.error) ? match.error.status : 200
+	const context: RequestContextValue = {
+		request,
+		prerender: prerender ? (ppr ? 'ppr' : 'full') : null,
+		cache: {},
+		nonce: effectiveNonce,
+	}
 
 	try {
-		const stream = RequestContext.write(
-			{
-				request,
-				prerender: prerender ? (ppr ? 'ppr' : 'full') : null,
-				cache: {},
-				nonce: effectiveNonce,
-			},
-			() =>
-				renderToReadableStream(rscPayload, {
-					temporaryReferences,
-					onError,
-				}),
+		const stream = RequestContext.write(context, () =>
+			renderToReadableStream(rscPayload, {
+				temporaryReferences,
+				onError,
+			}),
 		)
 
 		return {
@@ -485,6 +491,7 @@ async function createPayload({
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: patchSegment ? ('patch' as const) : false,
+			getRedirect: () => context.redirect,
 		}
 	} catch (err) {
 		logger.error('Failed to render the RSC payload', err)
@@ -506,52 +513,43 @@ async function createPayload({
 			// main tree throws. We keep the same mode as the
 			// request so helpers see consistent state
 			// prevents mode drift on error paths
-			stream: RequestContext.write(
-				{
-					request,
-					prerender: prerender ? 'full' : null,
-					cache: {},
-					nonce: effectiveNonce,
-				},
-				() =>
-					renderToReadableStream(
-						{
-							root: (
-								<html lang="en">
-									<head>
-										<meta charSet="UTF-8" />
-										<meta
-											name="viewport"
-											content="width=device-width, initial-scale=1.0"
-										/>
-										<meta name="robots" content="noindex,nofollow" />
+			stream: RequestContext.write(context, () =>
+				renderToReadableStream(
+					{
+						root: (
+							<html lang="en">
+								<head>
+									<meta charSet="UTF-8" />
+									<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+									<meta name="robots" content="noindex,nofollow" />
 
-										<title>{title}</title>
-									</head>
+									<title>{title}</title>
+								</head>
 
-									<body>
-										<DefaultErr error={error} />
-									</body>
-								</html>
-							),
-							returnValue,
-							formState,
-							clientCss: matchedClientCss,
-							url: {
-								pathname: url.pathname,
-								search: url.search,
-							},
+								<body>
+									<DefaultErr error={error} />
+								</body>
+							</html>
+						),
+						returnValue,
+						formState,
+						clientCss: matchedClientCss,
+						url: {
+							pathname: url.pathname,
+							search: url.search,
 						},
-						{
-							temporaryReferences,
-						},
-					),
+					},
+					{
+						temporaryReferences,
+					},
+				),
 			),
 			status: 500,
 			ppr: false,
 			nonce: effectiveNonce,
 			type: routeType,
 			segment: false,
+			getRedirect: () => context.redirect,
 		}
 	}
 }
@@ -572,6 +570,13 @@ export function createHandler(
 	importMap: ImportMap,
 	options: HandlerOptions = {},
 ) {
+	// page renders run inside RequestContext, so redirect() can mark the active
+	// request before throwing without the response layer inspecting RSC chunks
+	setRedirectHandler(redirect => {
+		const context = RequestContext.get()
+		if (context) context.redirect = redirect
+	})
+
 	const assets = options.assets ?? nodeAssets
 	const runtimeManifest = options.runtimeManifest ?? null
 	const clientCssByRoute =
@@ -673,21 +678,19 @@ export function createHandler(
 	}
 
 	/**
-	 * Inspect the initial RSC payload before committing the response. A redirect
-	 * that happens before the shell is sent is serialised as an error row, so it
-	 * can still become an HTTP response. React may split that row across chunks,
-	 * so collect the initial chunks briefly instead of assuming it is in the
-	 * first one. Redirects that arrive later use the meta-refresh fallback.
+	 * Force the first RSC chunk to start the render, then check the request
+	 * marker. This avoids a timeout or parsing the payload. Without a first
+	 * pull, React can resolve the render promise before the page component has
+	 * run and marked the request.
 	 */
-	async function inspectRedirect(stream: ReadableStream<Uint8Array>) {
-		const reader = stream.getReader()
-		const chunks: Uint8Array[] = []
-		const decoder = new TextDecoder()
-		let text = ''
-		let size = 0
-		let done = false
-		let pendingRead: ReturnType<typeof reader.read> | undefined
+	async function primeRedirect(
+		stream: ReadableStream<Uint8Array>,
+		getRedirect: () => Redirect | undefined,
+	) {
+		const redirect = getRedirect()
+		if (redirect) return { stream, redirect }
 
+		const reader = stream.getReader()
 		const first = await reader.read().catch(err => {
 			reader.releaseLock()
 			throw err
@@ -701,67 +704,16 @@ export function createHandler(
 						controller.close()
 					},
 				}),
-				redirect: undefined,
+				redirect: getRedirect(),
 			}
 		}
 
-		chunks.push(first.value)
-		size += first.value.byteLength
-		text += decoder.decode(first.value, { stream: true })
+		// let React finish the synchronous render work that produced the first
+		// chunk before checking whether the page marked a redirect
+		await new Promise(resolve => setTimeout(resolve, 0))
 
-		function findRedirect() {
-			for (const line of text.split('\n')) {
-				const separator = line.indexOf(':')
-				if (separator <= 0) continue
-
-				const row = line.slice(separator + 1)
-				if (!row.startsWith('E{')) continue
-
-				try {
-					const parsed: unknown = JSON.parse(row.slice(1))
-					if (isRedirect(parsed)) return toRedirect(parsed)
-				} catch {
-					// the row may only be complete after the next chunk
-				}
-			}
-
-			return undefined
-		}
-
-		let redirect = findRedirect()
-		const deadline = Date.now() + 16
-
-		while (!redirect && !done && size < 64 * 1024) {
-			const remaining = deadline - Date.now()
-			if (remaining <= 0) break
-
-			const read = reader.read()
-			const result = await Promise.race([
-				read,
-				new Promise<null>(resolve => setTimeout(resolve, remaining, null)),
-			])
-
-			if (result === null) {
-				// the read is still in flight and resumes when the response streams
-				pendingRead = read
-				break
-			}
-
-			if (result.done) {
-				done = true
-				break
-			}
-
-			chunks.push(result.value)
-			size += result.value.byteLength
-			text += decoder.decode(result.value, { stream: true })
-			redirect = findRedirect()
-		}
-
-		text += decoder.decode()
-		redirect ??= findRedirect()
-
-		if (redirect) {
+		const marked = getRedirect()
+		if (marked) {
 			await reader.cancel()
 			return {
 				stream: new ReadableStream<Uint8Array>({
@@ -769,36 +721,17 @@ export function createHandler(
 						controller.close()
 					},
 				}),
-				redirect,
+				redirect: marked,
 			}
 		}
 
-		// put the inspected chunks back in front of the unread part of the stream
 		return {
 			stream: new ReadableStream<Uint8Array>({
 				start(controller) {
-					for (const chunk of chunks) controller.enqueue(chunk)
-
-					if (done) {
-						reader.releaseLock()
-						controller.close()
-						return
-					}
+					controller.enqueue(first.value)
 
 					void (async () => {
 						try {
-							if (pendingRead) {
-								const result = await pendingRead
-								pendingRead = undefined
-
-								if (result.done) {
-									controller.close()
-									return
-								}
-
-								if (result.value) controller.enqueue(result.value)
-							}
-
 							while (true) {
 								const { done, value } = await reader.read()
 
@@ -896,6 +829,7 @@ export function createHandler(
 			nonce: effectiveNonce,
 			type,
 			segment,
+			getRedirect,
 		} = await createPayload({
 			request,
 			resolver,
@@ -912,13 +846,12 @@ export function createHandler(
 			invalidatedPaths,
 		})
 
-		let stream = await rscStream
-		const inspected = await inspectRedirect(stream)
-		stream = inspected.stream
+		const primed = await primeRedirect(await rscStream, getRedirect)
+		const stream = primed.stream
 
-		if (inspected.redirect) {
+		if (primed.redirect) {
 			void stream.cancel().catch(() => {})
-			return redirectResponse(inspected.redirect, request)
+			return redirectResponse(primed.redirect, request)
 		}
 
 		if (nullBodyStatuses.has(status)) {
