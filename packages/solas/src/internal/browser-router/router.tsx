@@ -520,8 +520,7 @@ export function BrowserRouterProvider({
 				let resolvedPath = path
 				const previousState = { tree: routerState.tree, params: routerState.params }
 
-				// Keep the current page mounted while the next route loads. The
-				// replacement shell and page are committed together in a transition.
+				// keep the current page visible until the new shell and page commit
 				setLayouts(new Map())
 				setSegmentMeta(new Map())
 
@@ -556,8 +555,7 @@ export function BrowserRouterProvider({
 						}
 					}
 
-					// start the page request alongside the patch. the patch can be
-					// fetched and decoded while the page artifact is in flight.
+					// start the page request before the patch so both are in flight
 					const page = pagePromise ?? loadPageArtifact(path)
 					const ctrl = new AbortController()
 					controller.current = ctrl
@@ -597,8 +595,7 @@ export function BrowserRouterProvider({
 					const pprPatch =
 						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 
-					// Metadata is independent of the page artifact, so commit it
-					// before awaiting the static page.
+					// metadata does not depend on the page artifact
 					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
 
 					const shellPage = pprPatch ? await page : null
@@ -705,8 +702,7 @@ export function BrowserRouterProvider({
 
 					if (!decoded) throw new InvalidNavigationPayloadError()
 
-					// start the page artifact with the shell response so the page
-					// and patch requests are not serialized behind shell decoding
+					// start the page artifact before decoding the shell so it overlaps the patch
 					const pagePromise =
 						decoded.type === 'ppr' && !routerCache.getSegment(path)
 							? loadPageArtifact(path)
@@ -773,9 +769,8 @@ export function BrowserRouterProvider({
 				// focus after React commits the new payload
 				focusPending.current = scrollIntent !== 'none' && !hash
 
-				// Full and dynamic navigations commit immediately. PPR shells are
-				// committed by loadSegmentPatch together with their page, so the
-				// previous page stays mounted until both are ready.
+				// PPR shells commit with their page in loadSegmentPatch; other routes
+				// commit immediately
 				if (!isShell) {
 					setSegmentPage(null)
 					setPayload?.(payload)
@@ -928,8 +923,7 @@ export function BrowserRouterProvider({
 				const decoded = decodeRscResponse(res)
 
 				if (decoded?.segment === 'shell' && routerCache.segmentsEnabled) {
-					// start the patch once the shell payload is decoded; the
-					// page request is already running alongside it
+					// start the patch after shell decoding; the page is already in flight
 					void decoded.payload
 						.then(() => prefetchSegmentPatch(key, pagePromise))
 						.catch(() => {})
