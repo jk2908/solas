@@ -516,10 +516,12 @@ export function BrowserRouterProvider({
 				}
 
 				let payload: RscPayload | undefined
+				let isShell = false
 				let resolvedPath = path
 				const previousState = { tree: routerState.tree, params: routerState.params }
 
-				setSegmentPage(null)
+				// keep the current page mounted while the next route loads; the
+				// new page is committed in a transition once its artifact arrives
 				setLayouts(new Map())
 				setSegmentMeta(new Map())
 
@@ -528,6 +530,7 @@ export function BrowserRouterProvider({
 				 */
 				async function loadSegmentPatch(
 					pagePromise?: Promise<React.ReactNode | null> | null,
+					shellPayload?: RscPayload | null,
 				) {
 					const cachedPage = routerCache.getSegment(path)
 
@@ -542,10 +545,15 @@ export function BrowserRouterProvider({
 							path,
 						)
 
-						setSegmentPage(cachedPayload)
-						if (cachedPage.value.meta) setSegmentMeta(cachedPage.value.meta)
-						if (values.size > 0) setLayouts(values)
-						if (!missing) return
+						if (!missing) {
+							startTransition(() => {
+								if (shellPayload) setPayload?.(shellPayload)
+								setSegmentPage(cachedPayload)
+								if (values.size > 0) setLayouts(values)
+							})
+							if (cachedPage.value.meta) setSegmentMeta(cachedPage.value.meta)
+							return
+						}
 					}
 
 					// start the page request alongside the patch. the patch can be
@@ -617,6 +625,7 @@ export function BrowserRouterProvider({
 					)
 
 					startTransition(() => {
+						if (shellPayload) setPayload?.(shellPayload)
 						if (values.size > 0) setLayouts(values)
 						setSegmentPage(pageRoot ? pagePayload : null)
 					})
@@ -654,20 +663,17 @@ export function BrowserRouterProvider({
 
 						if (stream) {
 							const cachedPayload = await stream.payload
-							const isShell = stream.type === 'ppr' && cachedPayload.segmentable
+							isShell = stream.type === 'ppr' && cachedPayload.segmentable === true
 							const pagePromise = isShell ? loadPageArtifact(path) : null
 
 							payload = cachedPayload
 
 							if (isShell) {
-								setPayload?.(cachedPayload)
-
 								try {
-									const redirect = await loadSegmentPatch(pagePromise)
+									const redirect = await loadSegmentPatch(pagePromise, cachedPayload)
 									if (redirect) return go(redirect, { replace: true })
 								} catch {
-									// keep the static shell rendered if the page segment fails
-									setSegmentPage(null)
+									// keep the current page mounted if the page segment fails
 								}
 							}
 
@@ -707,19 +713,16 @@ export function BrowserRouterProvider({
 
 					const navigationType =
 						decoded.type ?? loadedPayload.type ?? (STATIC ? 'full' : 'dynamic')
-					const isShell =
+					isShell =
 						decoded.segment === 'shell' ||
-						(navigationType === 'ppr' && loadedPayload.segmentable)
+						(navigationType === 'ppr' && loadedPayload.segmentable === true)
 
 					if (isShell) {
-						setPayload?.(loadedPayload)
-
 						try {
-							const redirect = await loadSegmentPatch(pagePromise)
+							const redirect = await loadSegmentPatch(pagePromise, loadedPayload)
 							if (redirect) return go(redirect, { replace: true })
 						} catch {
-							// keep the static shell rendered if the page segment fails
-							setSegmentPage(null)
+							// keep the current page mounted if the page segment fails
 						}
 					}
 
@@ -765,7 +768,18 @@ export function BrowserRouterProvider({
 				// focus after React commits the new payload
 				focusPending.current = scrollIntent !== 'none' && !hash
 
-				setPayload?.(payload)
+				console.log('SolasNav', path, {
+					cached: cached?.status,
+					cachedType: cached?.status === 'ready' ? cached.type : undefined,
+					isShell,
+					payloadUrl: payload?.url?.pathname,
+				})
+				// PPR shells are committed with their page inside loadSegmentPatch's
+				// transition, so the previous page remains mounted until both arrive.
+				if (!isShell) {
+					setSegmentPage(null)
+					setPayload?.(payload)
+				}
 				routerState.tree = buildRouterTree(payload?.segments)
 				routerState.params = payload?.params
 				applyScroll(scrollIntent, hash)

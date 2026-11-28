@@ -166,68 +166,6 @@ function pageElement(
 	})
 }
 
-/**
- * Find the loading fallback surrounding the page slot. The PPR shell keeps the
- * route Suspense boundary, but the page slot is already resolved, so the
- * fallback must be copied onto the slot before the page is stripped.
- */
-function pageFallback(
-	value: unknown,
-	rows: Rows,
-	pageId: string,
-	fallback?: unknown,
-	seen = new Set<unknown>(),
-	resolved = new Set<string>(),
-): unknown {
-	if (typeof value === 'string') {
-		const id = /^\$L([0-9a-f]+)$/.exec(value)?.[1]
-		if (!id || resolved.has(id)) return undefined
-
-		const row = rows.get(id)
-		if (!row) return undefined
-
-		resolved.add(id)
-		return pageFallback(row.value, rows, pageId, fallback, seen, resolved)
-	}
-
-	if (!value || typeof value !== 'object' || seen.has(value)) return undefined
-	seen.add(value)
-
-	if (isElement(value)) {
-		const props = value[3]
-
-		if (props.id === pageId) return fallback
-
-		const nextFallback = isSuspense(value[1], rows) ? props.fallback : fallback
-		const fromChildren = pageFallback(
-			props.children,
-			rows,
-			pageId,
-			nextFallback,
-			seen,
-			resolved,
-		)
-		if (fromChildren !== undefined) return fromChildren
-
-		return pageFallback(props.child, rows, pageId, nextFallback, seen, resolved)
-	}
-
-	if (Array.isArray(value)) {
-		for (const child of value) {
-			const found = pageFallback(child, rows, pageId, fallback, seen, resolved)
-			if (found !== undefined) return found
-		}
-		return undefined
-	}
-
-	for (const child of Object.values(value)) {
-		const found = pageFallback(child, rows, pageId, fallback, seen, resolved)
-		if (found !== undefined) return found
-	}
-
-	return undefined
-}
-
 function collectReferences(value: unknown, rows: Rows, result: Set<string>) {
 	const pending = [value]
 	const seen = new Set<unknown>()
@@ -451,9 +389,6 @@ export function stripPageFromShell(shell: string, pageId?: string) {
 
 	const page = pageElement(root, rows, resolvedPageId, 'shell')
 	if (!page) return null
-
-	const fallback = pageFallback(root, rows, resolvedPageId)
-	if (fallback !== undefined) page[3].fallback = fallback
 
 	page[3].children = null
 
