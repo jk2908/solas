@@ -258,6 +258,7 @@ async function createPayload({
 	request,
 	resolver,
 	loadShell,
+	loadPage,
 	loadDynamicLayouts,
 	baseMetadata,
 	returnValue,
@@ -272,6 +273,7 @@ async function createPayload({
 	request: Solas.Request
 	resolver: Resolver
 	loadShell: (pathname: string) => Promise<string | null>
+	loadPage: (pathname: string) => Promise<string | null>
 	loadDynamicLayouts: (pathname: string) => Promise<string[]>
 	baseMetadata?: Metadata.Item
 	returnValue?: { ok: boolean; data: unknown }
@@ -333,10 +335,12 @@ async function createPayload({
 	const payloadParams = match ? { ...match.params } : undefined
 	let dynamicLayouts: string[] = []
 	let pageShell: string | null = null
+	let pageArtifact: string | null = null
 
 	if (patchSegment && match) dynamicLayouts = await loadDynamicLayouts(pathname)
 	if (patchSegment && routeType === 'ppr' && match?.paths.page) {
 		pageShell = await loadShell(pathname)
+		pageArtifact = await loadPage(pathname)
 	}
 	const patchLayouts =
 		patchSegment && match
@@ -540,7 +544,7 @@ async function createPayload({
 			match.paths.page &&
 			!redirectState.current
 		) {
-			stream = stagePprPatchStream(stream, pageShell, match.paths.page)
+			stream = stagePprPatchStream(stream, pageShell, match.paths.page, pageArtifact)
 		}
 
 		return {
@@ -884,6 +888,7 @@ export function createHandler(
 				request,
 				resolver,
 				loadShell,
+				loadPage: pathname => Prerender.loadPage(pathname, assets),
 				loadDynamicLayouts,
 				baseMetadata: config.metadata,
 				returnValue: opts.returnValue,
@@ -970,6 +975,7 @@ export function createHandler(
 						request,
 						resolver,
 						loadShell,
+						loadPage: pathname => Prerender.loadPage(pathname, assets),
 						loadDynamicLayouts,
 						baseMetadata: config.metadata,
 						returnValue: opts.returnValue,

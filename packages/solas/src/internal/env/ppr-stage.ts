@@ -3,7 +3,6 @@ import { parsePayloadRowEntries, type PayloadRowEntry } from './flight.js'
 type Rows = Map<string, PayloadRowEntry>
 type Element = [string, unknown, unknown, Record<string, unknown>]
 
-const reference = /\$([@L]?)([0-9a-f]+)/g
 const rowId = /^[0-9a-f]+$/
 
 function isElement(value: unknown): value is Element {
@@ -176,7 +175,7 @@ function collectReferences(value: unknown, rows: Rows, result: Set<string>) {
 		const current = pending.pop()
 
 		if (typeof current === 'string') {
-			for (const match of current.matchAll(reference)) {
+			for (const match of current.matchAll(/\$([@L]?)([0-9a-f]+)/g)) {
 				collected.add(match[2])
 			}
 			continue
@@ -198,7 +197,7 @@ function collectReferences(value: unknown, rows: Rows, result: Set<string>) {
 		result.add(id)
 
 		const row = rows.get(id)
-		if (row) collectReferences(row.value, rows, result)
+		if (row) collectReferences(row.raw, rows, result)
 	}
 }
 
@@ -211,10 +210,55 @@ type Prepared = {
  * Build the staged root and the set of rows it needs. This mutates the parsed
  * patch rows, so callers must only use it after confirming they will stage.
  */
+function collectPageBoundaryPaths(page: string) {
+	const rows = parsePayloadRowEntries(page)
+	const root = rows.get('0')?.value
+	const paths: string[] = []
+
+	if (!root || typeof root !== 'object') return paths
+
+	function visit(value: unknown, path: string, seen = new Set<unknown>()): void {
+		if (!value || typeof value !== 'object' || seen.has(value)) return
+		seen.add(value)
+
+		if (isElement(value)) {
+			if (typeof value[3]['data-ppr-boundary'] === 'string') {
+				paths.push(value[3]['data-ppr-boundary'])
+				return
+			}
+
+			const children = value[3].children
+			if (isElement(children)) {
+				visit(children, appendPath(path, 0), seen)
+			} else if (Array.isArray(children)) {
+				for (let index = 0; index < children.length; index++) {
+					visit(children[index], appendPath(path, index), seen)
+				}
+			} else if (children !== undefined) {
+				visit(children, appendPath(path, 0), seen)
+			}
+			return
+		}
+
+		if (Array.isArray(value)) {
+			for (let index = 0; index < value.length; index++) {
+				visit(value[index], appendPath(path, index), seen)
+			}
+			return
+		}
+
+		for (const child of Object.values(value)) visit(child, path, seen)
+	}
+
+	visit(root, '')
+	return paths
+}
+
 function prepareStagedPatch(
 	patchRows: Rows,
 	shellRows: Rows,
 	pageId: string,
+	pageArtifact?: string | null,
 ): Prepared | null {
 	const patchRoot = patchRows.get('0')?.value
 	const shellRoot = shellRows.get('0')?.value
@@ -230,17 +274,24 @@ function prepareStagedPatch(
 		element => element[3].id === '__ppr_patch',
 	)
 
-	if (!shellPage || !patchPage || !marker) return null
+	if (!patchPage || !marker) return null
 
 	const shellSuspense: Boundary[] = []
 	const patchSuspense: Boundary[] = []
-	collectSuspense(shellPage[3].children, shellRows, shellSuspense)
 	collectSuspense(patchPage[3].children, patchRows, patchSuspense)
 
-	if (shellSuspense.length !== patchSuspense.length) return null
-	if (
-		shellSuspense.some((boundary, index) => boundary.path !== patchSuspense[index]?.path)
-	) {
+	let shellPaths: string[]
+
+	if (pageArtifact) {
+		shellPaths = collectPageBoundaryPaths(pageArtifact)
+	} else {
+		if (!shellPage) return null
+		collectSuspense(shellPage[3].children, shellRows, shellSuspense)
+		shellPaths = shellSuspense.map(boundary => boundary.path)
+	}
+
+	if (shellPaths.length !== patchSuspense.length) return null
+	if (shellPaths.some((path, index) => path !== patchSuspense[index]?.path)) {
 		return null
 	}
 
@@ -317,6 +368,49 @@ function replacePageChildren(children: unknown, rows: Rows, path: string): unkno
 	return children
 }
 
+/**
+ * Remove the static page subtree from a PPR shell. The page slot remains so
+ * the client can render its loading fallback, but no page rows are sent in the
+ * shell. Row order is preserved: the RSC client expects the root row in its
+ * original stream position.
+ */
+export function stripPageFromShell(shell: string, pageId?: string) {
+	const rows = parsePayloadRowEntries(shell)
+	const root = rows.get('0')?.value
+
+	if (!root || typeof root !== 'object') return null
+
+	const shellRoot = root as Record<string, unknown>
+	const segments = shellRoot.segments as { page?: unknown } | undefined
+	const resolvedPageId =
+		pageId ?? (typeof segments?.page === 'string' ? segments.page : undefined)
+
+	if (!resolvedPageId) return null
+
+	const page = pageElement(root, rows, resolvedPageId, 'shell')
+	if (!page) return null
+
+	page[3].children = null
+
+	const rootRow = rows.get('0')
+	if (rootRow) {
+		rootRow.raw = JSON.stringify(root)
+		rootRow.value = root
+	}
+
+	const reachable = new Set<string>()
+	collectReferences(root, rows, reachable)
+
+	const output: string[] = []
+
+	for (const [id, row] of rows) {
+		if (id !== '0' && !reachable.has(id)) continue
+		output.push(`${id}:${row.raw}`)
+	}
+
+	return `${output.join('\n')}\n`
+}
+
 export function extractPagePayload(shell: string, pageId?: string) {
 	const rows = parsePayloadRowEntries(shell)
 	const root = rows.get('0')?.value
@@ -361,10 +455,15 @@ export function extractPagePayload(shell: string, pageId?: string) {
  * The client already has the static page rows from the shell; this payload
  * contains the request-time Suspense boundaries and the patch layouts/meta.
  */
-export function stagePprPatch(patch: string, shell: string, pageId: string) {
+export function stagePprPatch(
+	patch: string,
+	shell: string,
+	pageId: string,
+	pageArtifact?: string | null,
+) {
 	const patchRows = parsePayloadRowEntries(patch)
 	const shellRows = parsePayloadRowEntries(shell)
-	const prepared = prepareStagedPatch(patchRows, shellRows, pageId)
+	const prepared = prepareStagedPatch(patchRows, shellRows, pageId, pageArtifact)
 
 	if (!prepared) return null
 
@@ -387,6 +486,7 @@ export function stagePprPatchStream(
 	source: ReadableStream<Uint8Array>,
 	shell: string,
 	pageId: string,
+	pageArtifact?: string | null,
 ) {
 	const shellRows = parsePayloadRowEntries(shell)
 	const encoder = new TextEncoder()
@@ -410,7 +510,7 @@ export function stagePprPatchStream(
 		write(controller, `${id}:${raw}`)
 
 		const row = patchRows.get(id)
-		if (row) collectReferences(row.value, patchRows, prepared.reachable)
+		if (row) collectReferences(row.raw, patchRows, prepared.reachable)
 	}
 
 	function addLine(
@@ -435,7 +535,7 @@ export function stagePprPatchStream(
 			return
 		}
 
-		const next = prepareStagedPatch(patchRows, shellRows, pageId)
+		const next = prepareStagedPatch(patchRows, shellRows, pageId, pageArtifact)
 		if (!next) return
 
 		prepared = next

@@ -4,6 +4,7 @@ import {
 	extractPagePayload,
 	stagePprPatch,
 	stagePprPatchStream,
+	stripPageFromShell,
 } from '../../../../src/internal/env/ppr-stage.js'
 
 const shell = [
@@ -33,6 +34,40 @@ describe('extractPagePayload', () => {
 	})
 })
 
+describe('stripPageFromShell', () => {
+	it('removes page rows without changing row order', () => {
+		const orderedShell = [
+			'1:"HttpExceptionBoundary"',
+			'9:I["module",[],"$1",1]',
+			'0:{"root":["$","main",null,{"children":["$","$L2",null,{"id":"page","children":"$L3"}],"marker":"$L9"}]}',
+			'2:I["module",[],"SegmentSlot",1]',
+			'3:["$","p",null,{"children":"Page"}]',
+		].join('\n')
+
+		const stripped = stripPageFromShell(orderedShell, 'page')
+
+		expect(stripped).not.toBeNull()
+		expect(stripped?.split('\n')[0]).toBe('1:"HttpExceptionBoundary"')
+		expect(stripped?.split('\n')[1]).toBe('9:I["module",[],"$1",1]')
+		expect(stripped).toContain('"id":"page","children":null}')
+		expect(stripped).not.toContain('3:["$","p"')
+	})
+
+	it('keeps non-JSON rows referenced by other module rows', () => {
+		const stripped = stripPageFromShell(
+			[
+				'1:"HttpExceptionBoundary"',
+				'2:I["module",[],"$1",1]',
+				'0:{"root":["$","$L2",null,{"children":["$","$L3",null,{"id":"page","children":null}]}]}',
+			].join('\n'),
+			'page',
+		)
+
+		expect(stripped).toContain('1:"HttpExceptionBoundary"')
+		expect(stripped).toContain('2:I["module",[],"$1",1]')
+	})
+})
+
 describe('stagePprPatch', () => {
 	it('keeps layout/meta rows and replaces the page with dynamic boundaries', () => {
 		const staged = stagePprPatch(patch, shell, 'page')
@@ -45,6 +80,15 @@ describe('stagePprPatch', () => {
 		expect(staged).toContain('1:I["module",[],"PprPatch",1]')
 		expect(staged).not.toContain('3:["$","main"')
 		expect(staged).not.toContain('Loading')
+	})
+
+	it('stages from a page artifact when the shell page is stripped', () => {
+		const page = extractPagePayload(shell, 'page')
+		const stripped = stripPageFromShell(shell, 'page')
+
+		expect(page).not.toBeNull()
+		expect(stripped).not.toBeNull()
+		expect(stagePprPatch(patch, stripped!, 'page', page)).not.toBeNull()
 	})
 
 	it('streams the same staged rows as the buffered path', async () => {
