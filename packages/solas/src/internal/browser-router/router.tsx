@@ -40,6 +40,7 @@ import {
 	applyPprBoundaries,
 	collectSegments,
 	collectShellPage,
+	hasPprPatch,
 	mergePprPage,
 	SegmentContext,
 	type SegmentMeta,
@@ -551,7 +552,7 @@ export function BrowserRouterProvider({
 					// The staged payload depends on the shell page. If it is not
 					// available, ask for the full page patch instead of leaving the
 					// shell showing its fallback.
-					if (patch.ppr && !shellPage) {
+					if (hasPprPatch(patch.root) && !shellPage) {
 						const fullRes = await performNavigationFetch(path, {
 							headers: {
 								[`x-${Config.SLUG}-segment`]: 'patch',
@@ -580,16 +581,20 @@ export function BrowserRouterProvider({
 						patch = await decoded.payload
 					}
 
-					// staged PPR boundaries are decoded from rows that follow the
-					// root; wait for the stream before resolving them
-					if (patch.ppr) await decoded.bytes
-
 					if (navigationId !== id.current) return
 
 					const targetIds = (patch.segments?.layouts ?? []).filter(
 						(id): id is string => typeof id === 'string',
 					)
-					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+					let collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+
+					// staged PPR boundaries are decoded from rows that follow the
+					// root; wait for the stream before resolving them
+					if (collected.ppr && !collected.page) {
+						await decoded.bytes
+						collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+					}
+
 					const pprPatch =
 						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 					const pageRoot =
@@ -827,12 +832,15 @@ export function BrowserRouterProvider({
 			if (!decoded || decoded.segment !== 'patch') return
 
 			const patch = await decoded.payload
-			if (patch.ppr) await decoded.bytes
 
 			const targetIds = (patch.segments?.layouts ?? []).filter(
 				(id): id is string => typeof id === 'string',
 			)
-			const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+			let collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+			if (collected.ppr && !collected.page) {
+				await decoded.bytes
+				collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+			}
 
 			resolveLayoutNodes(
 				layoutCache,

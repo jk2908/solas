@@ -319,6 +319,21 @@ export function applyPprBoundaries(
 }
 
 /**
+ * Check whether a patch carries staged PPR boundaries.
+ */
+export function hasPprPatch(root: ReactNode) {
+	let found = false
+
+	walkSegments(root, value => {
+		if ((value.props as { id?: string }).id !== '__ppr_patch') return
+		found = true
+		return false
+	})
+
+	return found
+}
+
+/**
  * Collect the page, layout nodes and segment metadata from one patch payload.
  */
 export function collectSegments(

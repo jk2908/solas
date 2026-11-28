@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { stagePprPatch } from '../../../../src/internal/env/ppr-stage.js'
+import {
+	stagePprPatch,
+	stagePprPatchStream,
+} from '../../../../src/internal/env/ppr-stage.js'
 
 const shell = [
 	'0:{"root":["$","main",null,{"children":["$","$L1",null,{"id":"page","children":"$L2"}]}]}',
@@ -30,6 +33,21 @@ describe('stagePprPatch', () => {
 		expect(staged).toContain('1:I["module",[],"PprPatch",1]')
 		expect(staged).not.toContain('3:["$","main"')
 		expect(staged).not.toContain('Loading')
+	})
+
+	it('streams the same staged rows as the buffered path', async () => {
+		const encoder = new TextEncoder()
+		const source = new ReadableStream<Uint8Array>({
+			start(controller) {
+				const split = patch.indexOf('5:')
+				controller.enqueue(encoder.encode(patch.slice(0, split)))
+				controller.enqueue(encoder.encode(patch.slice(split)))
+				controller.close()
+			},
+		})
+		const streamed = await new Response(stagePprPatchStream(source, shell, 'page')).text()
+
+		expect(streamed).toBe(stagePprPatch(patch, shell, 'page'))
 	})
 
 	it('falls back when shell and patch boundaries do not line up', () => {

@@ -8,7 +8,7 @@
 
 ### Features
 
-- PPR page patches now send only the request-time Suspense boundaries on client navigation. Static page and layout rows come from the build shell, so build-time values remain stable without shipping the full route again. Boundary paths and the patch protocol are versioned, with a full-patch fallback.
+- PPR page patches now send only the request-time Suspense boundaries on client navigation. Static page and layout rows come from the build shell, so build-time values remain stable without shipping the full route again. Boundary paths and the patch protocol are versioned, with a full-patch fallback. Staged patches are filtered while the RSC response streams, so the patch starts immediately instead of waiting for the full page render.
 - Added a Vercel adapter that writes a Build Output with static client assets and a Node function running the Solas runtime.
 - `redirect()` now returns a real HTTP redirect when rendering has not started streaming, including RSC navigation. Server Actions navigate on the client when JavaScript is available, and form submissions use a `303` redirect.
 

@@ -4,6 +4,7 @@ type Rows = Map<string, PayloadRowEntry>
 type Element = [string, unknown, unknown, Record<string, unknown>]
 
 const reference = /\$([@L]?)([0-9a-f]+)/g
+const rowId = /^[0-9a-f]+$/
 
 function isElement(value: unknown): value is Element {
 	return (
@@ -176,8 +177,7 @@ function collectReferences(value: unknown, rows: Rows, result: Set<string>) {
 
 		if (typeof current === 'string') {
 			for (const match of current.matchAll(reference)) {
-				const id = match[2]
-				if (rows.has(id)) collected.add(id)
+				collected.add(match[2])
 			}
 			continue
 		}
@@ -202,14 +202,20 @@ function collectReferences(value: unknown, rows: Rows, result: Set<string>) {
 	}
 }
 
+type Prepared = {
+	root: Record<string, unknown>
+	reachable: Set<string>
+}
+
 /**
- * Replace a PPR page patch with a dynamic-only payload for the shell page.
- * The client already has the static page rows from the shell; this payload
- * contains the request-time Suspense boundaries and the patch layouts/meta.
+ * Build the staged root and the set of rows it needs. This mutates the parsed
+ * patch rows, so callers must only use it after confirming they will stage.
  */
-export function stagePprPatch(patch: string, shell: string, pageId: string) {
-	const patchRows = parsePayloadRowEntries(patch)
-	const shellRows = parsePayloadRowEntries(shell)
+function prepareStagedPatch(
+	patchRows: Rows,
+	shellRows: Rows,
+	pageId: string,
+): Prepared | null {
 	const patchRoot = patchRows.get('0')?.value
 	const shellRoot = shellRows.get('0')?.value
 
@@ -248,16 +254,135 @@ export function stagePprPatch(patch: string, shell: string, pageId: string) {
 	}))
 
 	const root = patchRoot as Record<string, unknown>
-
 	const reachable = new Set<string>()
 	collectReferences(root, patchRows, reachable)
 
-	const rows = [`0:${JSON.stringify(root)}`]
+	return { root, reachable }
+}
+
+/**
+ * Replace a PPR page patch with a dynamic-only payload for the shell page.
+ * The client already has the static page rows from the shell; this payload
+ * contains the request-time Suspense boundaries and the patch layouts/meta.
+ */
+export function stagePprPatch(patch: string, shell: string, pageId: string) {
+	const patchRows = parsePayloadRowEntries(patch)
+	const shellRows = parsePayloadRowEntries(shell)
+	const prepared = prepareStagedPatch(patchRows, shellRows, pageId)
+
+	if (!prepared) return null
+
+	const rows = [`0:${JSON.stringify(prepared.root)}`]
 
 	for (const [id, row] of patchRows) {
-		if (id === '0' || !reachable.has(id)) continue
+		if (id === '0' || !prepared.reachable.has(id)) continue
 		rows.push(`${id}:${row.raw}`)
 	}
 
 	return `${rows.join('\n')}\n`
+}
+
+/**
+ * Stream the staged view of a patch. Rows are held only until the page and
+ * boundary structure can be identified, then reachable rows are forwarded as
+ * they arrive. Static page rows are dropped.
+ */
+export function stagePprPatchStream(
+	source: ReadableStream<Uint8Array>,
+	shell: string,
+	pageId: string,
+) {
+	const shellRows = parsePayloadRowEntries(shell)
+	const encoder = new TextEncoder()
+	const decoder = new TextDecoder()
+	const patchRows = new Map<string, PayloadRowEntry>()
+	const lines: { id: string; raw: string }[] = []
+	let buffer = ''
+	let prepared: Prepared | null = null
+
+	function write(controller: ReadableStreamDefaultController<Uint8Array>, value: string) {
+		controller.enqueue(encoder.encode(`${value}\n`))
+	}
+
+	function forward(
+		controller: ReadableStreamDefaultController<Uint8Array>,
+		id: string,
+		raw: string,
+	) {
+		if (id === '0' || !prepared?.reachable.has(id)) return
+
+		write(controller, `${id}:${raw}`)
+
+		const row = patchRows.get(id)
+		if (row) collectReferences(row.value, patchRows, prepared.reachable)
+	}
+
+	function addLine(
+		line: string,
+		controller: ReadableStreamDefaultController<Uint8Array>,
+	) {
+		const separator = line.indexOf(':')
+		if (separator <= 0) return
+
+		const id = line.slice(0, separator)
+		if (!rowId.test(id)) return
+
+		const raw = line.slice(separator + 1)
+		const entry = parsePayloadRowEntries(`${id}:${raw}`).get(id)
+		if (!entry) return
+
+		patchRows.set(id, entry)
+		lines.push({ id, raw })
+
+		if (prepared) {
+			forward(controller, id, raw)
+			return
+		}
+
+		const next = prepareStagedPatch(patchRows, shellRows, pageId)
+		if (!next) return
+
+		prepared = next
+		write(controller, `0:${JSON.stringify(prepared.root)}`)
+
+		for (const row of lines) {
+			forward(controller, row.id, row.raw)
+		}
+	}
+
+	return new ReadableStream<Uint8Array>({
+		async start(controller) {
+			const reader = source.getReader()
+
+			try {
+				while (true) {
+					const { done, value } = await reader.read()
+
+					if (done) break
+
+					buffer += decoder.decode(value, { stream: true })
+					let separator: number
+
+					while ((separator = buffer.indexOf('\n')) >= 0) {
+						const line = buffer.slice(0, separator)
+						buffer = buffer.slice(separator + 1)
+						addLine(line, controller)
+					}
+				}
+
+				buffer += decoder.decode()
+				if (buffer) addLine(buffer, controller)
+
+				// Staging could not identify the page structure. Replay the
+				// original patch so the client can use its full-page merge.
+				if (!prepared) {
+					for (const row of lines) write(controller, `${row.id}:${row.raw}`)
+				}
+
+				controller.close()
+			} catch (error) {
+				controller.error(error)
+			}
+		},
+	})
 }
