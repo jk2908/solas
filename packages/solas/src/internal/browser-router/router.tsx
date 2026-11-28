@@ -36,7 +36,13 @@ import {
 } from './revalidation.js'
 import { isRouterCacheEntryType, RouterCache } from './router-cache.js'
 import { buildRouterTree } from './router-state.js'
-import { collectSegments, SegmentContext, type SegmentMeta } from './segment-slot.js'
+import {
+	collectSegments,
+	collectShellPage,
+	mergePprPage,
+	SegmentContext,
+	type SegmentMeta,
+} from './segment-slot.js'
 import * as BrowserRouter from './shared.js'
 
 export * as BrowserRouter from './shared.js'
@@ -480,7 +486,11 @@ export function BrowserRouterProvider({
 				/**
 				 * Fetch one page/layout patch, cache its nodes and commit the page.
 				 */
-				async function loadSegmentPatch() {
+				async function loadSegmentPatch(shellPayload?: RscPayload | null) {
+					const shellPage = collectShellPage(
+						shellPayload?.root,
+						shellPayload?.segments?.page,
+					)
 					const cachedPage = routerCache.getSegment(path)
 
 					if (cachedPage) {
@@ -494,7 +504,10 @@ export function BrowserRouterProvider({
 							path,
 						)
 
-						setSegmentPage(cachedPayload)
+						setSegmentPage({
+							...cachedPayload,
+							root: mergePprPage(shellPage, cachedPayload.root),
+						})
 
 						if (cachedPage.value.meta) setSegmentMeta(cachedPage.value.meta)
 						if (values.size > 0) setLayouts(values)
@@ -536,7 +549,10 @@ export function BrowserRouterProvider({
 						(id): id is string => typeof id === 'string',
 					)
 					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-					const pagePayload = { ...patch, root: collected.page }
+					const pagePayload = {
+						...patch,
+						root: mergePprPage(shellPage, collected.page),
+					}
 
 					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
 
@@ -593,7 +609,7 @@ export function BrowserRouterProvider({
 								setPayload?.(cachedPayload)
 
 								try {
-									const redirect = await loadSegmentPatch()
+									const redirect = await loadSegmentPatch(cachedPayload)
 									if (redirect) return go(redirect, { replace: true })
 								} catch {
 									// keep the static shell rendered if the page segment fails
@@ -641,7 +657,7 @@ export function BrowserRouterProvider({
 						setPayload?.(loadedPayload)
 
 						try {
-							const redirect = await loadSegmentPatch()
+							const redirect = await loadSegmentPatch(loadedPayload)
 							if (redirect) return go(redirect, { replace: true })
 						} catch {
 							// keep the static shell rendered if the page segment fails
@@ -742,10 +758,11 @@ export function BrowserRouterProvider({
 	 * Fetch a page/layout patch in the background and warm the segment caches.
 	 */
 	const prefetchSegmentPatch = useCallback(
-		async (key: string) => {
+		async (key: string, shellPayload?: RscPayload | null) => {
 			if (!routerCache.segmentsEnabled) return
 			if (routerCache.getSegment(key)) return
 
+			const shellPage = collectShellPage(shellPayload?.root, shellPayload?.segments?.page)
 			const res = await performNavigationFetch(key, {
 				headers: {
 					[`x-${Config.SLUG}-segment`]: 'patch',
@@ -779,7 +796,10 @@ export function BrowserRouterProvider({
 
 			if (!collected.page) return
 
-			const pagePayload = { ...patch, root: collected.page }
+			const pagePayload = {
+				...patch,
+				root: mergePprPage(shellPage, collected.page),
+			}
 
 			routerCache.setSegment(
 				key,
@@ -823,7 +843,9 @@ export function BrowserRouterProvider({
 				.then(decoded => {
 					if (decoded?.segment === 'shell' && routerCache.segmentsEnabled) {
 						// start the patch alongside shell decoding instead of waiting for it
-						void prefetchSegmentPatch(key).catch(() => {})
+						void decoded.payload
+							.then(shellPayload => prefetchSegmentPatch(key, shellPayload))
+							.catch(() => {})
 					}
 
 					return decoded

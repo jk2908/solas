@@ -1,6 +1,7 @@
 'use client'
 
 import {
+	cloneElement,
 	createContext,
 	isValidElement,
 	Suspense,
@@ -131,6 +132,7 @@ function walkSegments(
 	visit: (
 		value: React.ReactElement<{
 			segment?: SegmentReference
+			child?: ReactNode
 			children?: ReactNode
 			node?: ReactNode
 		}>,
@@ -145,6 +147,7 @@ function walkSegments(
 
 	const value = root as React.ReactElement<{
 		segment?: SegmentReference
+		child?: ReactNode
 		children?: ReactNode
 		node?: ReactNode
 	}>
@@ -152,7 +155,108 @@ function walkSegments(
 	if (visit(value) === false) return
 
 	walkSegments(value.props.node ?? null, visit)
+	walkSegments(value.props.child ?? null, visit)
 	walkSegments(value.props.children ?? null, visit)
+}
+
+/**
+ * The RSC reader keeps a client slot's children behind a lazy wrapper until
+ * React renders the slot. Resolve that wrapper so the static page tree is
+ * available to merge with the request-time patch.
+ */
+function resolveLazyNode(node: ReactNode): ReactNode {
+	if (!node || typeof node !== 'object' || Array.isArray(node)) return node
+
+	const lazy = node as {
+		$$typeof?: unknown
+		_init?: (payload: unknown) => ReactNode
+		_payload?: unknown
+	}
+
+	if (lazy.$$typeof !== Symbol.for('react.lazy') || typeof lazy._init !== 'function') {
+		return node
+	}
+
+	try {
+		return lazy._init(lazy._payload)
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Find the static page subtree embedded in a completed PPR shell.
+ */
+export function collectShellPage(root: ReactNode, pageId?: string | null) {
+	if (!pageId) return null
+
+	let page: ReactNode = null
+
+	walkSegments(root, value => {
+		if ((value.props as { id?: string }).id !== pageId) return
+
+		page = resolveLazyNode(value.props.children ?? null)
+		return false
+	})
+
+	return page
+}
+
+/**
+ * Reuse the page rendered into the PPR shell and take only the suspended
+ * subtrees from a request-time patch. Everything outside a Suspense boundary
+ * is build output, so it must stay byte-for-byte stable across navigations.
+ */
+function isSuspenseElement(node: ReactElement) {
+	if (node.type === Suspense) return true
+
+	const type: unknown = node.type
+	return (
+		typeof type === 'symbol' &&
+		(type as { description?: string }).description === 'react.suspense'
+	)
+}
+
+function mergePageNode(staticNode: ReactNode, dynamicNode: ReactNode): ReactNode {
+	if (Array.isArray(staticNode)) {
+		if (!Array.isArray(dynamicNode)) return dynamicNode
+
+		const merged = staticNode.map((child, index) =>
+			index < dynamicNode.length ? mergePageNode(child, dynamicNode[index]) : child,
+		)
+
+		if (dynamicNode.length > staticNode.length) {
+			merged.push(...dynamicNode.slice(staticNode.length))
+		}
+
+		return merged
+	}
+
+	if (!isValidElement(staticNode) || !isValidElement(dynamicNode)) return staticNode
+
+	// the request patch owns the resolved suspense content
+	if (isSuspenseElement(staticNode)) return dynamicNode
+	if (staticNode.type !== dynamicNode.type) return dynamicNode
+
+	const staticProps = staticNode.props as { children?: ReactNode }
+	const dynamicProps = dynamicNode.props as { children?: ReactNode }
+
+	if (!('children' in staticProps) && !('children' in dynamicProps)) return staticNode
+
+	return cloneElement(
+		staticNode,
+		undefined,
+		mergePageNode(staticProps.children, dynamicProps.children),
+	)
+}
+
+/**
+ * Merge a PPR shell page with its request-time patch.
+ */
+export function mergePprPage(shellPage: ReactNode, patchPage: ReactNode) {
+	if (shellPage == null) return patchPage
+
+	return mergePageNode(shellPage, patchPage)
 }
 
 /**
