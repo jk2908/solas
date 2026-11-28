@@ -21,6 +21,7 @@ import * as Prerender from '../prerender.js'
 import DefaultErr from '../ui/defaults/error.js'
 import { ErrorBoundary } from '../ui/error-boundary.js'
 import { captureBuffered, completeShellPayload, injectPayload } from './flight.js'
+import { extractPagePayload } from './ppr-stage.js'
 import { getKnownDigest, isKnownError } from './utils.js'
 
 type Opts = {
@@ -194,6 +195,7 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 		const [htmlPayload, shellPayload] = partialPayload.tee()
 		const shellSource = await new Response(shellPayload).text()
 		const shell = completeShellPayload(shellSource)
+		const page = extractPagePayload(shell) ?? undefined
 
 		return {
 			schema,
@@ -204,6 +206,7 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 				prelude.pipeThrough(injectPayload(htmlPayload, { nonce })),
 			).text(),
 			shell,
+			page,
 			postponed,
 		}
 	}

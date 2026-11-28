@@ -183,6 +183,10 @@ export async function postbuild(
 							)
 						}
 
+						if (artifact.page !== undefined) {
+							writes.push(fs.writeFile(path.join(artifactDir, 'page.rsc'), artifact.page))
+						}
+
 						if (artifact.postponed !== undefined) {
 							writes.push(
 								fs.writeFile(
@@ -197,6 +201,7 @@ export async function postbuild(
 						const files: Prerender.File[] = ['metadata', 'prelude']
 
 						if (artifact.shell !== undefined) files.push('shell')
+						if (artifact.page !== undefined) files.push('page')
 						if (artifact.postponed !== undefined) files.push('postponed')
 
 						artifactManifest[route] = {

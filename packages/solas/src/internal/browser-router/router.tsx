@@ -345,6 +345,7 @@ export function BrowserRouterProvider({
 	const [segmentMeta, setSegmentMeta] = useState<Map<string, SegmentMeta>>(
 		() => new Map(),
 	)
+	const pageCache = useRef(new Map<string, Promise<React.ReactNode | null>>())
 	const [layoutCache] = useState(
 		() =>
 			new LayoutCache({
@@ -353,6 +354,26 @@ export function BrowserRouterProvider({
 			}),
 	)
 	const [routerState] = useState(() => ({ tree: buildRouterTree(segments), params }))
+
+	const loadPageArtifact = useCallback((key: string) => {
+		if (STATIC) return Promise.resolve(null)
+
+		const cached = pageCache.current.get(key)
+		if (cached) return cached
+
+		const page = performNavigationFetch(key, {
+			headers: { [`x-${Config.SLUG}-ppr-page`]: '1' },
+		})
+			.then(async res => {
+				if (!res.ok || !res.body) return null
+				if (!res.headers.get('content-type')?.includes('text/x-component')) return null
+				return createFromReadableStream<React.ReactNode>(res.body)
+			})
+			.catch(() => null)
+
+		pageCache.current.set(key, page)
+		return page
+	}, [])
 
 	// keep the request-diff state aligned with action payloads and shell updates
 	useEffect(() => {
@@ -373,6 +394,7 @@ export function BrowserRouterProvider({
 
 			routerCache.clear()
 			layoutCache.clear()
+			pageCache.current.clear()
 			setSegmentPage(null)
 			setLayouts(new Map())
 			setSegmentMeta(new Map())
@@ -489,10 +511,9 @@ export function BrowserRouterProvider({
 				 * Fetch one page/layout patch, cache its nodes and commit the page.
 				 */
 				async function loadSegmentPatch(shellPayload?: RscPayload | null) {
-					const shellPage = collectShellPage(
-						shellPayload?.root,
-						shellPayload?.segments?.page,
-					)
+					const shellPage =
+						(await loadPageArtifact(path)) ??
+						collectShellPage(shellPayload?.root, shellPayload?.segments?.page)
 					const cachedPage = routerCache.getSegment(path)
 
 					if (cachedPage) {
@@ -796,7 +817,7 @@ export function BrowserRouterProvider({
 
 			return path
 		},
-		[history, layoutCache, routerCache, routerState, setPayload],
+		[history, layoutCache, loadPageArtifact, routerCache, routerState, setPayload],
 	)
 
 	/**
@@ -807,7 +828,9 @@ export function BrowserRouterProvider({
 			if (!routerCache.segmentsEnabled) return
 			if (routerCache.getSegment(key)) return
 
-			const shellPage = collectShellPage(shellPayload?.root, shellPayload?.segments?.page)
+			const shellPage =
+				(await loadPageArtifact(key)) ??
+				collectShellPage(shellPayload?.root, shellPayload?.segments?.page)
 			const res = await performNavigationFetch(key, {
 				headers: {
 					[`x-${Config.SLUG}-segment`]: 'patch',
@@ -867,7 +890,7 @@ export function BrowserRouterProvider({
 				{ ttl: pagePayload.cache?.page },
 			)
 		},
-		[layoutCache, routerCache, routerState],
+		[layoutCache, loadPageArtifact, routerCache, routerState],
 	)
 
 	/**
@@ -894,7 +917,8 @@ export function BrowserRouterProvider({
 				.then(decodeRscResponse)
 				.then(decoded => {
 					if (decoded?.segment === 'shell' && routerCache.segmentsEnabled) {
-						// start the patch alongside shell decoding instead of waiting for it
+						// start the page and patch alongside shell decoding
+						void loadPageArtifact(key).catch(() => {})
 						void decoded.payload
 							.then(shellPayload => prefetchSegmentPatch(key, shellPayload))
 							.catch(() => {})
@@ -905,7 +929,7 @@ export function BrowserRouterProvider({
 
 			routerCache.set(key, response)
 		},
-		[prefetchSegmentPatch, routerCache],
+		[loadPageArtifact, prefetchSegmentPatch, routerCache],
 	)
 
 	/**

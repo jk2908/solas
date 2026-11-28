@@ -261,6 +261,41 @@ function prepareStagedPatch(
 }
 
 /**
+ * Extract the static page tree from a PPR shell as a standalone RSC payload.
+ * Its root is the page itself, so the client can decode it without going
+ * through the SegmentSlot client slot.
+ */
+export function extractPagePayload(shell: string, pageId?: string) {
+	const rows = parsePayloadRowEntries(shell)
+	const root = rows.get('0')?.value
+
+	if (!root || typeof root !== 'object') return null
+
+	const shellRoot = root as Record<string, unknown>
+	const segments = shellRoot.segments as { page?: unknown } | undefined
+	const resolvedPageId =
+		pageId ?? (typeof segments?.page === 'string' ? segments.page : undefined)
+
+	if (!resolvedPageId) return null
+
+	const shellPage = pageElement(root, rows, resolvedPageId, 'shell')
+	if (!shellPage) return null
+
+	const page = shellPage[3].children
+	const reachable = new Set<string>()
+	collectReferences(page, rows, reachable)
+
+	const output = [`0:${JSON.stringify(page)}`]
+
+	for (const [id, row] of rows) {
+		if (id === '0' || !reachable.has(id)) continue
+		output.push(`${id}:${row.raw}`)
+	}
+
+	return `${output.join('\n')}\n`
+}
+
+/**
  * Replace a PPR page patch with a dynamic-only payload for the shell page.
  * The client already has the static page rows from the shell; this payload
  * contains the request-time Suspense boundaries and the patch layouts/meta.

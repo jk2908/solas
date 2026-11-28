@@ -22,7 +22,7 @@ const logger = createLogger('prerender')
 const DEFAULT_CONCURRENCY = 4
 
 export type Mode = 'full' | 'ppr'
-export type File = 'html' | 'prelude' | 'postponed' | 'metadata' | 'shell'
+export type File = 'html' | 'prelude' | 'postponed' | 'metadata' | 'shell' | 'page'
 
 export type Value = {
 	schema: string
@@ -31,6 +31,7 @@ export type Value = {
 	mode: Mode
 	html: string
 	shell?: string
+	page?: string
 	postponed?: unknown
 }
 
@@ -200,6 +201,33 @@ export async function loadShell(pathname: string, assets: Assets = nodeAssets) {
 	} catch (err) {
 		logger.warn(
 			`Rejected the shell path for ${pathname}: ${err instanceof Error ? err.message : String(err)}`,
+		)
+		return null
+	}
+
+	if (!(await assets.exists(asset))) return null
+
+	try {
+		return await assets.readText(asset)
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Load the standalone static page payload for a PPR route.
+ */
+export async function loadPage(pathname: string, assets: Assets = nodeAssets) {
+	let asset: AssetRef
+
+	try {
+		asset = {
+			namespace: 'artifact',
+			path: getArtifactAssetPath(pathname, 'page.rsc'),
+		}
+	} catch (err) {
+		logger.warn(
+			`Rejected the page path for ${pathname}: ${err instanceof Error ? err.message : String(err)}`,
 		)
 		return null
 	}

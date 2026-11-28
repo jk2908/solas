@@ -1160,6 +1160,36 @@ export function createHandler(
 	 * returns null for anything else (a route without a saved prerender or an RSC
 	 * navigation), so the caller falls back to rendering.
 	 */
+	/**
+	 * Serve the standalone static page payload used by PPR client navigation.
+	 * This is a build artifact, so it bypasses route rendering entirely.
+	 */
+	async function servePprPage(req: Request) {
+		if (import.meta.env.DEV) return null
+		if (!runtimeManifest) return null
+		if (req.headers.get(`x-${Config.SLUG}-ppr-page`) !== '1') return null
+		if (req.method !== 'GET' && req.method !== 'HEAD') return null
+
+		const routedPath = stripBasePath(new URL(req.url).pathname, BASE_PATH)
+		if (routedPath == null) return null
+
+		const lookupPath = normaliseTrailingSlash(routedPath, prerenderPathMode)
+		if (runtimeManifest.artifacts[lookupPath]?.mode !== 'ppr') return null
+
+		const page = await Prerender.loadPage(lookupPath, assets)
+		if (!page) return null
+
+		return new Response(req.method === 'HEAD' ? null : page, {
+			headers: {
+				'Cache-Control': 'public, max-age=0, must-revalidate',
+				'Content-Type': 'text/x-component; charset=utf-8',
+				[`x-${Config.SLUG}-ppr-page`]: '1',
+				Vary: 'accept',
+			},
+			status: 200,
+		})
+	}
+
 	async function serveFullPrerender(req: Request) {
 		if (import.meta.env.DEV) return null
 		if (req.headers.get(`x-${Config.SLUG}-prerender-artifact`) === '1') return null
@@ -1339,6 +1369,9 @@ export function createHandler(
 
 			return HttpRouter.serveStatic(assets, asset, req, config.precompress)
 		}
+
+		const pprPage = await servePprPage(req)
+		if (pprPage) return pprPage
 
 		// the path is already canonical here: a mismatched shape redirected above,
 		// so hand the resolved path to the router rather than letting it recompute

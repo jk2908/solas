@@ -525,7 +525,7 @@ async function Ts() {
 
 During prerender, `dynamic()` suspends so the nearest Suspense fallback is written into the static shell. At request time, the deferred content resolves normally.
 
-On client navigation, Solas keeps the page and static layout output already present in the build shell and sends only the request-time Suspense boundaries. Values outside a Suspense boundary therefore stay fixed at their build-time values, while the content inside each boundary is replaced by the request-time render. Boundaries resolve independently as their rows stream in, so a fast boundary does not wait for a slower one. The page still renders on the server to resolve those boundaries; static page and layout rows are not sent to the browser again.
+On client navigation, Solas keeps the page and static layout output already present in the build shell and sends only the request-time Suspense boundaries. Values outside a Suspense boundary therefore stay fixed at their build-time values, while the content inside each boundary is replaced by the request-time render. Builds also emit a standalone `page.rsc` artifact so the client can decode the static page directly, without unwrapping the shell client slot. Boundaries resolve independently as their rows stream in, so a fast boundary does not wait for a slower one. The page still renders on the server to resolve those boundaries; static page and layout rows are not sent to the browser again.
 
 If you call `dynamic()` outside `ppr` mode, Solas does not defer that subtree. In `full` mode it logs a warning and the component still renders at build time.
 

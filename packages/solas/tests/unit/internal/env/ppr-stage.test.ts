@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+	extractPagePayload,
 	stagePprPatch,
 	stagePprPatchStream,
 } from '../../../../src/internal/env/ppr-stage.js'
@@ -20,6 +21,19 @@ const patch = [
 	'8:"$Sreact.suspense"',
 	'5:["$","p",null,{"children":"Dynamic"}]',
 ].join('\n')
+
+describe('extractPagePayload', () => {
+	it('emits the page as the payload root', () => {
+		const page = extractPagePayload(shell, 'page')
+
+		expect(page).not.toBeNull()
+		expect(page?.startsWith('0:"$L2"')).toBe(true)
+		expect(page).toContain('2:["$","main"')
+		expect(page).toContain('3:["$","p"')
+		expect(page).toContain('8:"$Sreact.suspense"')
+		expect(page).not.toContain('$L1')
+	})
+})
 
 describe('stagePprPatch', () => {
 	it('keeps layout/meta rows and replaces the page with dynamic boundaries', () => {
