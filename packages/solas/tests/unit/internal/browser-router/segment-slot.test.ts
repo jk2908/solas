@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import {
+	applyPprBoundaries,
 	collectShellPage,
 	mergePprPage,
 	SegmentSlot,
@@ -66,6 +67,32 @@ describe('collectShellPage', () => {
 				'page',
 			),
 		).toBeNull()
+	})
+})
+
+describe('applyPprBoundaries', () => {
+	it('keeps the shell fallback and replaces only the dynamic boundary', () => {
+		const page = createElement(
+			'main',
+			null,
+			createElement('h1', null, 'PPR page'),
+			createElement(
+				Suspense,
+				{ fallback: createElement('p', null, 'Loading') },
+				createElement('p', null, 'Loading'),
+			),
+			createElement('p', null, 'Static footer'),
+		)
+		const boundaries = [{ index: 0, node: createElement('p', null, 'Dynamic content') }]
+
+		const markup = renderToStaticMarkup(
+			createElement(Fragment, null, applyPprBoundaries(page, boundaries)),
+		)
+
+		expect(markup).toContain('PPR page')
+		expect(markup).toContain('Dynamic content')
+		expect(markup).not.toContain('Loading')
+		expect(markup).toContain('Static footer')
 	})
 })
 

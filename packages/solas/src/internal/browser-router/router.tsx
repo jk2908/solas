@@ -37,6 +37,7 @@ import {
 import { isRouterCacheEntryType, RouterCache } from './router-cache.js'
 import { buildRouterTree } from './router-state.js'
 import {
+	applyPprBoundaries,
 	collectSegments,
 	collectShellPage,
 	mergePprPage,
@@ -504,10 +505,14 @@ export function BrowserRouterProvider({
 							path,
 						)
 
-						setSegmentPage({
-							...cachedPayload,
-							root: mergePprPage(shellPage, cachedPayload.root),
-						})
+						const cachedRoot =
+							cachedPayload.ppr && shellPage
+								? applyPprBoundaries(shellPage, cachedPayload.ppr.boundaries)
+								: mergePprPage(shellPage, cachedPayload.root)
+
+						if (cachedRoot) {
+							setSegmentPage({ ...cachedPayload, root: cachedRoot })
+						}
 
 						if (cachedPage.value.meta) setSegmentMeta(cachedPage.value.meta)
 						if (values.size > 0) setLayouts(values)
@@ -543,15 +548,25 @@ export function BrowserRouterProvider({
 
 					const patch = await decoded.payload
 
+					// staged PPR boundaries are decoded from rows that follow the
+					// root; wait for the stream before resolving them
+					if (patch.ppr) await decoded.bytes
+
 					if (navigationId !== id.current) return
 
 					const targetIds = (patch.segments?.layouts ?? []).filter(
 						(id): id is string => typeof id === 'string',
 					)
 					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
+					const pprPatch = collected.page ? undefined : (collected.ppr ?? patch.ppr)
+					const pageRoot =
+						pprPatch && shellPage
+							? applyPprBoundaries(shellPage, pprPatch.boundaries)
+							: mergePprPage(shellPage, collected.page)
 					const pagePayload = {
 						...patch,
-						root: mergePprPage(shellPage, collected.page),
+						ppr: pprPatch,
+						root: pageRoot,
 					}
 
 					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
@@ -566,11 +581,11 @@ export function BrowserRouterProvider({
 						routerCache.ttl,
 					)
 					if (values.size > 0) setLayouts(values)
-					setSegmentPage(collected.page ? pagePayload : null)
+					setSegmentPage(pageRoot ? pagePayload : null)
 
 					const bytes = await decoded.bytes
 
-					if (collected.page) {
+					if (collected.page || pprPatch) {
 						routerCache.setSegment(
 							path,
 							'dynamic',
@@ -779,6 +794,8 @@ export function BrowserRouterProvider({
 			if (!decoded || decoded.segment !== 'patch') return
 
 			const patch = await decoded.payload
+			if (patch.ppr) await decoded.bytes
+
 			const targetIds = (patch.segments?.layouts ?? []).filter(
 				(id): id is string => typeof id === 'string',
 			)
@@ -794,11 +811,16 @@ export function BrowserRouterProvider({
 				routerCache.ttl,
 			)
 
-			if (!collected.page) return
+			const pprPatch = collected.page ? undefined : (collected.ppr ?? patch.ppr)
+			if (!collected.page && !pprPatch) return
 
 			const pagePayload = {
 				...patch,
-				root: mergePprPage(shellPage, collected.page),
+				ppr: pprPatch,
+				root:
+					pprPatch && shellPage
+						? applyPprBoundaries(shellPage, pprPatch.boundaries)
+						: mergePprPage(shellPage, collected.page),
 			}
 
 			routerCache.setSegment(

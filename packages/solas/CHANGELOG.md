@@ -8,6 +8,7 @@
 
 ### Features
 
+- PPR page patches now send only the request-time Suspense boundaries on client navigation. Static page rows come from the build shell, so build-time values remain stable without shipping the full page twice.
 - Added a Vercel adapter that writes a Build Output with static client assets and a Node function running the Solas runtime.
 - `redirect()` now returns a real HTTP redirect when rendering has not started streaming, including RSC navigation. Server Actions navigate on the client when JavaScript is available, and form submissions use a `303` redirect.
 

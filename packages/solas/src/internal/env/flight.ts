@@ -52,12 +52,18 @@ export async function captureBuffered(stream: ReadableStream<Uint8Array>) {
 	})
 }
 
+export type PayloadRowEntry = {
+	raw: string
+	value: unknown
+}
+
 /**
- * Parse the JSON rows from a Flight payload. Non-JSON rows are retained as
- * markers so row presence checks remain accurate.
+ * Parse Flight rows while keeping the original text for each row. Server-side
+ * PPR staging needs both the decoded value and the untouched row when it
+ * forwards client references and other non-JSON rows.
  */
-export function parsePayloadRows(payload: string) {
-	const rows = new Map<string, unknown>()
+export function parsePayloadRowEntries(payload: string) {
+	const rows = new Map<string, PayloadRowEntry>()
 
 	for (const line of payload.split('\n')) {
 		const separator = line.indexOf(':')
@@ -66,15 +72,27 @@ export function parsePayloadRows(payload: string) {
 		const id = line.slice(0, separator)
 		if (!shellRowId.test(id)) continue
 
+		const raw = line.slice(separator + 1)
+
 		try {
-			rows.set(id, JSON.parse(line.slice(separator + 1)))
+			rows.set(id, { raw, value: JSON.parse(raw) })
 		} catch {
 			// non-json rows still count as present
-			rows.set(id, undefined)
+			rows.set(id, { raw, value: undefined })
 		}
 	}
 
 	return rows
+}
+
+/**
+ * Parse the JSON rows from a Flight payload. Non-JSON rows are retained as
+ * markers so row presence checks remain accurate.
+ */
+export function parsePayloadRows(payload: string) {
+	return new Map(
+		[...parsePayloadRowEntries(payload)].map(([id, entry]) => [id, entry.value]),
+	)
 }
 
 /**

@@ -9,6 +9,7 @@ import {
 	LayoutSlot,
 	PageMarker,
 	PatchNode,
+	PprPatch,
 	SegmentSlot,
 } from '../browser-router/segment-slot.js'
 import { HttpExceptionBoundary } from '../navigation/http-exception-boundary.js'
@@ -196,7 +197,10 @@ export function Tree({
 			)
 		}
 
-		return buildNode(0) ?? page
+		return [
+			buildNode(0) ?? page,
+			<PprPatch key="ppr-patch" id="__ppr_patch" pageId={pageId ?? 'page'} />,
+		]
 	}
 
 	// build everything nested inside the shell

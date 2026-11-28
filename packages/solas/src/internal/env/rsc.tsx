@@ -39,6 +39,7 @@ import { takeFirst } from '../server/csrf.js'
 import { createHeaderResolver } from '../server/headers.js'
 import { getRevalidatedPaths, withRevalidations } from '../server/revalidate.js'
 import DefaultErr from '../ui/defaults/error.js'
+import { stagePprPatch } from './ppr-stage.js'
 import { RequestContext, type RequestContextValue } from './request-context.js'
 import { getKnownDigest, isKnownError } from './utils.js'
 
@@ -73,6 +74,10 @@ export type RscPayload = {
 	clientJs?: string[]
 	segments?: RscSegment
 	segmentable?: boolean
+	ppr?: {
+		pageId: string
+		boundaries: { index: number; node: React.ReactNode }[]
+	}
 	params?: Record<string, string | string[]>
 	cache?: {
 		layouts?: number | null
@@ -88,10 +93,20 @@ export type RscPayload = {
 }
 
 const logger = createLogger('rsc')
+const encoder = new TextEncoder()
 const BASE_PATH = normaliseBasePath(import.meta.env.BASE_URL)
 const nullBodyStatuses = new Set([101, 204, 205, 304])
 // page patches may change without a path revalidation, so keep them short-lived
 const DEFAULT_PAGE_STALE_MS = 30_000
+
+function stringStream(value: string) {
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(encoder.encode(value))
+			controller.close()
+		},
+	})
+}
 
 function normaliseParams(params: Record<string, unknown> | undefined) {
 	return params === undefined
@@ -433,6 +448,8 @@ async function createPayload({
 
 	// check if this route is a candidate for ppr
 	const ppr = routeType === 'ppr'
+	const pageShell =
+		patchSegment && ppr && match.paths.page ? await loadShell(pathname) : null
 	const collection = new Metadata.Collection(baseMetadata)
 	const metadata = collection
 		.add(
@@ -504,12 +521,35 @@ async function createPayload({
 	}
 
 	try {
-		const stream = RequestContext.write(context, () =>
+		let stream = await RequestContext.write(context, () =>
 			renderToReadableStream(rscPayload, {
 				temporaryReferences,
 				onError: onRenderError,
 			}),
 		)
+
+		// PPR page patches only need the request-time boundaries. The static
+		// page rows already live in the shell payload, so strip them from the
+		// patch before it reaches the browser.
+		if (patchSegment && ppr && pageShell && match.paths.page && !redirectState.current) {
+			const [stageSource, fallback] = stream.tee()
+
+			try {
+				const raw = await new Response(stageSource).text()
+				const staged = redirectState.current
+					? null
+					: stagePprPatch(raw, pageShell, match.paths.page)
+
+				if (staged) {
+					void fallback.cancel().catch(() => {})
+					stream = stringStream(staged)
+				} else {
+					stream = fallback
+				}
+			} catch {
+				stream = fallback
+			}
+		}
 
 		return {
 			stream,

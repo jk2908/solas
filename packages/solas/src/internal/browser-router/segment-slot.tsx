@@ -50,6 +50,19 @@ export function PageMarker(props: { segment: SegmentReference; children?: ReactN
 }
 
 /**
+ * Carries staged PPR boundaries in the RSC tree so React resolves the
+ * boundary elements as part of the patch payload.
+ */
+export function PprPatch(props: {
+	id?: string
+	pageId?: string
+	boundaries?: { index: number; node: ReactNode }[]
+}) {
+	void props
+	return null
+}
+
+/**
  * A node in the server patch tree. It is only collected client-side.
  */
 export function PatchNode(props: {
@@ -260,6 +273,38 @@ export function mergePprPage(shellPage: ReactNode, patchPage: ReactNode) {
 }
 
 /**
+ * Apply staged PPR boundaries to the static page tree from the shell.
+ */
+export function applyPprBoundaries(
+	page: ReactNode,
+	boundaries: { index: number; node: ReactNode }[],
+): ReactNode {
+	const byIndex = new Map<number, ReactNode>(
+		boundaries.map(boundary => [boundary.index, boundary.node] as const),
+	)
+	let index = 0
+
+	function replace(node: ReactNode): ReactNode {
+		if (Array.isArray(node)) return node.map(replace)
+		if (!isValidElement(node)) return node
+
+		if (isSuspenseElement(node)) {
+			const boundary = byIndex.get(index++)
+			if (!boundary) return node
+
+			return cloneElement(node, undefined, resolveLazyNode(boundary))
+		}
+
+		const props = node.props as { children?: ReactNode }
+		if (!('children' in props)) return node
+
+		return cloneElement(node, undefined, replace(props.children))
+	}
+
+	return replace(page)
+}
+
+/**
  * Collect the page, layout nodes and segment metadata from one patch payload.
  */
 export function collectSegments(
@@ -271,8 +316,31 @@ export function collectSegments(
 	const meta = new Map<string, SegmentMeta>()
 	const targets = new Set(layoutIds)
 	let page: ReactNode = null
+	let ppr:
+		| {
+				pageId: string
+				boundaries: { index: number; node: ReactNode }[]
+		  }
+		| undefined
 
 	walkSegments(root, value => {
+		const props = value.props as {
+			id?: string
+			pageId?: string
+			boundaries?: { index: number; node: ReactNode }[]
+		}
+
+		if (props.id === '__ppr_patch') {
+			ppr = {
+				pageId: props.pageId ?? '',
+				boundaries: (props.boundaries ?? []).map(boundary => ({
+					index: boundary.index,
+					node: resolveLazyNode(boundary.node),
+				})),
+			}
+			return false
+		}
+
 		const segment = value.props.segment
 		if (!segment) return
 
@@ -288,5 +356,5 @@ export function collectSegments(
 		}
 	})
 
-	return { page, layouts, meta }
+	return { page, layouts, meta, ppr }
 }
