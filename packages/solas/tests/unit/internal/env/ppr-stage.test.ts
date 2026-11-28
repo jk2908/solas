@@ -53,6 +53,23 @@ describe('stripPageFromShell', () => {
 		expect(stripped).not.toContain('3:["$","p"')
 	})
 
+	it('keeps the route loading fallback for the empty page slot', () => {
+		const stripped = stripPageFromShell(
+			[
+				'0:{"root":["$","$1",null,{"fallback":"$L2","children":["$","$L3",null,{"id":"page","children":"$L4"}]}]}',
+				'1:"$Sreact.suspense"',
+				'2:["$","p",null,{"children":"Route loading..."}]',
+				'3:I["module",[],"SegmentSlot",1]',
+				'4:["$","main",null,{"children":"Page"}]',
+			].join('\n'),
+			'page',
+		)
+
+		expect(stripped).toContain('"id":"page","children":null,"fallback":"$L2"')
+		expect(stripped).toContain('2:["$","p",null,{"children":"Route loading..."}]')
+		expect(stripped).not.toContain('4:["$","main"')
+	})
+
 	it('keeps non-JSON rows referenced by other module rows', () => {
 		const stripped = stripPageFromShell(
 			[
@@ -87,8 +104,8 @@ describe('stagePprPatch', () => {
 		const stripped = stripPageFromShell(shell, 'page')
 
 		expect(page).not.toBeNull()
-		expect(stripped).not.toBeNull()
-		expect(stagePprPatch(patch, stripped!, 'page', page)).not.toBeNull()
+		if (!stripped) throw new Error('expected a stripped shell')
+		expect(stagePprPatch(patch, stripped, 'page', page)).not.toBeNull()
 	})
 
 	it('streams the same staged rows as the buffered path', async () => {

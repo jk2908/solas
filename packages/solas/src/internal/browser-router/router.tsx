@@ -1,6 +1,7 @@
 'use client'
 import {
 	createContext,
+	startTransition,
 	Suspense,
 	useCallback,
 	useEffect,
@@ -354,6 +355,10 @@ export function BrowserRouterProvider({
 	)
 	const [routerState] = useState(() => ({ tree: buildRouterTree(segments), params }))
 
+	/**
+	 * Load and cache the static page artifact for a PPR route. Failed requests
+	 * are evicted so a later navigation can retry them.
+	 */
 	const loadPageArtifact = useCallback(
 		(key: string) => {
 			if (STATIC) return Promise.resolve(null)
@@ -374,6 +379,11 @@ export function BrowserRouterProvider({
 					return createFromReadableStream<React.ReactNode>(res.body)
 				})
 				.catch(() => null)
+				.then(page => {
+					// failed artifacts must be retryable; only completed pages are cached
+					if (!page && pageCache.get(key) === page) pageCache.delete(key)
+					return page
+				})
 
 			pageCache.set(key, page)
 			return page
@@ -516,9 +526,9 @@ export function BrowserRouterProvider({
 				/**
 				 * Fetch one page/layout patch, cache its nodes and commit the page.
 				 */
-				async function loadSegmentPatch() {
-					const shellPage = await loadPageArtifact(path)
-					if (!shellPage) throw new InvalidNavigationPayloadError()
+				async function loadSegmentPatch(
+					pagePromise?: Promise<React.ReactNode | null> | null,
+				) {
 					const cachedPage = routerCache.getSegment(path)
 
 					if (cachedPage) {
@@ -532,20 +542,15 @@ export function BrowserRouterProvider({
 							path,
 						)
 
-						const cachedRoot =
-							cachedPayload.ppr?.version === 1 && shellPage
-								? applyPprBoundaries(shellPage, cachedPayload.ppr.boundaries)
-								: mergePprPage(shellPage, cachedPayload.root)
-
-						if (cachedRoot) {
-							setSegmentPage({ ...cachedPayload, root: cachedRoot })
-						}
-
+						setSegmentPage(cachedPayload)
 						if (cachedPage.value.meta) setSegmentMeta(cachedPage.value.meta)
 						if (values.size > 0) setLayouts(values)
 						if (!missing) return
 					}
 
+					// start the page request alongside the patch. the patch can be
+					// fetched and decoded while the page artifact is in flight.
+					const page = pagePromise ?? loadPageArtifact(path)
 					const ctrl = new AbortController()
 					controller.current = ctrl
 
@@ -567,17 +572,13 @@ export function BrowserRouterProvider({
 						return BrowserRouter.toCacheKey(res.url, window.location.origin) ?? undefined
 					}
 
-					let decoded = decodeRscResponse(res)
+					const decoded = decodeRscResponse(res)
 
 					if (!decoded || decoded.segment !== 'patch') {
 						throw new InvalidNavigationPayloadError()
 					}
 
-					let patch = await decoded.payload
-
-					// The staged payload depends on the shell page. If it is not
-					// available, ask for the full page patch instead of leaving the
-					// shell showing its fallback.
+					const patch = await decoded.payload
 
 					if (navigationId !== id.current) return
 
@@ -587,17 +588,23 @@ export function BrowserRouterProvider({
 					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
 					const pprPatch =
 						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
+
+					// show the route loading fallback while the static page is
+					// still arriving; it does not need to wait for the page artifact.
+					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
+
+					const shellPage = pprPatch ? await page : null
+					if (pprPatch && !shellPage) throw new InvalidNavigationPayloadError()
+
 					const pageRoot =
 						pprPatch && shellPage
 							? applyPprBoundaries(shellPage, pprPatch.boundaries)
-							: mergePprPage(shellPage, collected.page)
+							: mergePprPage(null, collected.page)
 					const pagePayload = {
 						...patch,
 						ppr: pprPatch,
 						root: pageRoot,
 					}
-
-					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
 
 					const values = resolveLayoutNodes(
 						layoutCache,
@@ -608,8 +615,11 @@ export function BrowserRouterProvider({
 						path,
 						routerCache.ttl,
 					)
-					if (values.size > 0) setLayouts(values)
-					setSegmentPage(pageRoot ? pagePayload : null)
+
+					startTransition(() => {
+						if (values.size > 0) setLayouts(values)
+						setSegmentPage(pageRoot ? pagePayload : null)
+					})
 
 					const bytes = await decoded.bytes
 
@@ -645,6 +655,7 @@ export function BrowserRouterProvider({
 						if (stream) {
 							const cachedPayload = await stream.payload
 							const isShell = stream.type === 'ppr' && cachedPayload.segmentable
+							const pagePromise = isShell ? loadPageArtifact(path) : null
 
 							payload = cachedPayload
 
@@ -652,7 +663,7 @@ export function BrowserRouterProvider({
 								setPayload?.(cachedPayload)
 
 								try {
-									const redirect = await loadSegmentPatch()
+									const redirect = await loadSegmentPatch(pagePromise)
 									if (redirect) return go(redirect, { replace: true })
 								} catch {
 									// keep the static shell rendered if the page segment fails
@@ -686,6 +697,10 @@ export function BrowserRouterProvider({
 
 					if (!decoded) throw new InvalidNavigationPayloadError()
 
+					// start the page artifact with the shell response so the page
+					// and patch requests are not serialized behind shell decoding
+					const pagePromise = decoded.type === 'ppr' ? loadPageArtifact(path) : null
+
 					// commit as soon as the RSC root is ready; bytes continue in the background
 					const loadedPayload = await decoded.payload
 					payload = loadedPayload
@@ -700,7 +715,7 @@ export function BrowserRouterProvider({
 						setPayload?.(loadedPayload)
 
 						try {
-							const redirect = await loadSegmentPatch()
+							const redirect = await loadSegmentPatch(pagePromise)
 							if (redirect) return go(redirect, { replace: true })
 						} catch {
 							// keep the static shell rendered if the page segment fails
@@ -801,12 +816,11 @@ export function BrowserRouterProvider({
 	 * Fetch a page/layout patch in the background and warm the segment caches.
 	 */
 	const prefetchSegmentPatch = useCallback(
-		async (key: string) => {
+		async (key: string, pagePromise?: Promise<React.ReactNode | null> | null) => {
 			if (!routerCache.segmentsEnabled) return
 			if (routerCache.getSegment(key)) return
 
-			const shellPage = await loadPageArtifact(key)
-			if (!shellPage) return
+			const page = pagePromise ?? loadPageArtifact(key)
 			const res = await performNavigationFetch(key, {
 				headers: {
 					[`x-${Config.SLUG}-segment`]: 'patch',
@@ -843,13 +857,16 @@ export function BrowserRouterProvider({
 				collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 			if (!collected.page && !pprPatch) return
 
+			const shellPage = pprPatch ? await page : null
+			if (pprPatch && !shellPage) return
+
 			const pagePayload = {
 				...patch,
 				ppr: pprPatch,
 				root:
 					pprPatch && shellPage
 						? applyPprBoundaries(shellPage, pprPatch.boundaries)
-						: mergePprPage(shellPage, collected.page),
+						: mergePprPage(null, collected.page),
 			}
 
 			routerCache.setSegment(
@@ -889,20 +906,27 @@ export function BrowserRouterProvider({
 			// prefetches use the normal decode path but are never committed by this call
 			const response = performNavigationFetch(key, {
 				headers: { [`x-${Config.SLUG}-prefetch`]: '1' },
-			})
-				.then(decodeRscResponse)
-				.then(decoded => {
-					if (decoded?.segment === 'shell' && routerCache.segmentsEnabled) {
-						// start the page and patch once the shell payload is decoded
-						void decoded.payload.then(() => prefetchSegmentPatch(key)).catch(() => {})
-					}
+			}).then(res => {
+				const pagePromise =
+					res.headers.get(`x-${Config.SLUG}-route-type`) === 'ppr'
+						? loadPageArtifact(key)
+						: null
+				const decoded = decodeRscResponse(res)
 
-					return decoded
-				})
+				if (decoded?.segment === 'shell' && routerCache.segmentsEnabled) {
+					// start the patch once the shell payload is decoded; the
+					// page request is already running alongside it
+					void decoded.payload
+						.then(() => prefetchSegmentPatch(key, pagePromise))
+						.catch(() => {})
+				}
+
+				return decoded
+			})
 
 			routerCache.set(key, response)
 		},
-		[prefetchSegmentPatch, routerCache],
+		[loadPageArtifact, prefetchSegmentPatch, routerCache],
 	)
 
 	/**
