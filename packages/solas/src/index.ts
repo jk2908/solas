@@ -86,6 +86,7 @@ function solas(c?: PluginConfig): PluginOption[] {
 
 	const buildContext: BuildContext = {
 		prerenderRoutes: new Set<string>(),
+		prerenderMode: c?.adapter?.prerender,
 		knownRoutes: new Set<string>(),
 		exportReader,
 	}

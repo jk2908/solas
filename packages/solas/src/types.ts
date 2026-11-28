@@ -129,6 +129,10 @@ export type RuntimeConfig = PluginConfig & {
 
 export type BuildContext = {
 	prerenderRoutes: Set<string>
+	/**
+	 * A platform-required mode that route exports cannot override.
+	 */
+	prerenderMode?: Route.PrerenderMode | false
 	knownRoutes: Set<string>
 	routeModulePaths?: Record<string, RoutePaths>
 	exportReader: ExportReader

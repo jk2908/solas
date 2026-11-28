@@ -3,7 +3,6 @@ import path from 'node:path'
 
 import type { Plugin, PluginOption } from 'vite'
 
-import { ErrorCode, SolasError } from '../utils/errors.js'
 import { exists } from '../utils/fs.js'
 
 import type { Solas } from '../solas.js'
@@ -26,8 +25,8 @@ const ROOT_FILES = ['sitemap.xml', 'robots.txt'] as const
  *
  * It installs the guards with no server features supported, so the build warns
  * when the graph contains server actions or `+endpoint` routes, which a static
- * host cannot run. Routes that explicitly opt into `prerender: 'ppr'` also fail
- * the build because a static host cannot serve the request-time patch.
+ * host cannot run. The adapter's full prerender mode overrides route-level PPR
+ * or SSR choices, so every route is emitted as static HTML.
  */
 function adapter(options: Solas.StaticAdapterOptions = {}) {
 	const cwd = process.cwd()
@@ -63,23 +62,7 @@ function adapter(options: Solas.StaticAdapterOptions = {}) {
 				}
 
 				const manifest = await loadManifest()
-				if (!manifest) return
-
-				const pprRoutes = Object.entries(manifest.artifacts)
-					.filter(([, artifact]) => artifact.mode === 'ppr')
-					.map(([route]) => route)
-
-				if (pprRoutes.length > 0) {
-					throw new SolasError(
-						ErrorCode.BuildFailed,
-						`Static adapter cannot serve PPR routes: ${pprRoutes.join(', ')}.`,
-						{
-							hint: "Remove `export const prerender = 'ppr'` from these routes or use a server adapter.",
-						},
-					)
-				}
-
-				const csp = manifest.csp
+				const csp = manifest?.csp
 
 				if (!csp) return
 

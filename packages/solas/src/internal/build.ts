@@ -653,16 +653,17 @@ export class Finder {
 				const isDynamic = route.includes(':')
 				const isWildcard = route.includes('*')
 
-				// effective mode for this segment; start from global
-				// config then apply shell/layout/page overrides
+				// A platform-required mode is final. Otherwise start from global
+				// config and apply shell/layout/page overrides.
+				const forcedPrerenderMode = this.buildContext.prerenderMode
 				let currentPrerenderMode: Route.PrerenderMode | false =
-					this.config?.prerender ?? false
+					forcedPrerenderMode ?? this.config?.prerender ?? false
 
 				/**
 				 * Apply explicit prerender mode overrides in inheritance order.
 				 */
 				function applyPrerenderMode(flag: Route.PrerenderMode | false | undefined) {
-					if (flag === undefined) return
+					if (forcedPrerenderMode !== undefined || flag === undefined) return
 					currentPrerenderMode = flag
 				}
 

@@ -520,8 +520,8 @@ export function BrowserRouterProvider({
 				let resolvedPath = path
 				const previousState = { tree: routerState.tree, params: routerState.params }
 
-				// keep the current page mounted while the next route loads; the
-				// new page is committed in a transition once its artifact arrives
+				// Keep the current page mounted while the next route loads. The
+				// replacement shell and page are committed together in a transition.
 				setLayouts(new Map())
 				setSegmentMeta(new Map())
 
@@ -597,8 +597,8 @@ export function BrowserRouterProvider({
 					const pprPatch =
 						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 
-					// show the route loading fallback while the static page is
-					// still arriving; it does not need to wait for the page artifact.
+					// Metadata is independent of the page artifact, so commit it
+					// before awaiting the static page.
 					if (collected.meta.size > 0) setSegmentMeta(collected.meta)
 
 					const shellPage = pprPatch ? await page : null
@@ -773,14 +773,9 @@ export function BrowserRouterProvider({
 				// focus after React commits the new payload
 				focusPending.current = scrollIntent !== 'none' && !hash
 
-				console.log('SolasNav', path, {
-					cached: cached?.status,
-					cachedType: cached?.status === 'ready' ? cached.type : undefined,
-					isShell,
-					payloadUrl: payload?.url?.pathname,
-				})
-				// PPR shells are committed with their page inside loadSegmentPatch's
-				// transition, so the previous page remains mounted until both arrive.
+				// Full and dynamic navigations commit immediately. PPR shells are
+				// committed by loadSegmentPatch together with their page, so the
+				// previous page stays mounted until both are ready.
 				if (!isShell) {
 					setSegmentPage(null)
 					setPayload?.(payload)
