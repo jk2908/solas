@@ -361,7 +361,10 @@ export function BrowserRouterProvider({
 		const cached = pageCache.current.get(key)
 		if (cached) return cached
 
-		const page = performNavigationFetch(key, {
+		const pageUrl = key.includes('?')
+			? `${key}&__solas-ppr-page=1`
+			: `${key}?__solas-ppr-page=1`
+		const page = performNavigationFetch(pageUrl, {
 			headers: { [`x-${Config.SLUG}-ppr-page`]: '1' },
 		})
 			.then(async res => {

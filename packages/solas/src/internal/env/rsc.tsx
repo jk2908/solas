@@ -1166,16 +1166,19 @@ export function createHandler(
 	 */
 	async function servePprPage(req: Request) {
 		if (import.meta.env.DEV) return null
-		if (!runtimeManifest) return null
-		if (req.headers.get(`x-${Config.SLUG}-ppr-page`) !== '1') return null
 		if (req.method !== 'GET' && req.method !== 'HEAD') return null
+
+		const url = new URL(req.url)
+		const pageRequest =
+			url.searchParams.get('__solas-ppr-page') === '1' ||
+			req.headers.get(`x-${Config.SLUG}-ppr-page`) === '1'
+
+		if (!pageRequest) return null
 
 		const routedPath = stripBasePath(new URL(req.url).pathname, BASE_PATH)
 		if (routedPath == null) return null
 
 		const lookupPath = normaliseTrailingSlash(routedPath, prerenderPathMode)
-		if (runtimeManifest.artifacts[lookupPath]?.mode !== 'ppr') return null
-
 		const page = await Prerender.loadPage(lookupPath, assets)
 		if (!page) return null
 

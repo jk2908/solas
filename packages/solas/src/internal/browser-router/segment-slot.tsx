@@ -334,7 +334,10 @@ export function applyPprBoundaries(
 			return node.map((child, index) => replace(child, appendPath(path, index)))
 		}
 
-		if (!isValidElement(node)) return node
+		if (!isValidElement(node)) {
+			const resolved = resolveLazyNode(node)
+			return resolved === node || resolved == null ? node : replace(resolved, path)
+		}
 
 		if (isSuspenseElement(node)) {
 			const boundary = byPath.get(path)
@@ -343,7 +346,21 @@ export function applyPprBoundaries(
 			return cloneElement(node, undefined, renderableBoundary(boundary))
 		}
 
-		const props = node.props as { children?: ReactNode }
+		const props = node.props as {
+			'data-ppr-boundary'?: string
+			children?: ReactNode
+		}
+
+		if (typeof props['data-ppr-boundary'] === 'string') {
+			const boundary = byPath.get(props['data-ppr-boundary'])
+			if (!boundary) return node
+
+			return (
+				<Suspense fallback={props.children ?? null}>
+					{renderableBoundary(boundary)}
+				</Suspense>
+			)
+		}
 		if (!('children' in props)) return node
 
 		return cloneElement(node, undefined, replaceChildren(props.children, path))

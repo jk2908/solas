@@ -14,6 +14,7 @@
 
 ### Fixes
 
+- PPR page artifacts now load through the runtime asset store and replace Suspense slots with client-owned boundary markers, avoiding the client-slot lazy wrapper.
 - Client navigation no longer remounts the shared layout when the redirect boundary resets for a new URL.
 - Fully prerendered routes now emit an RSC payload alongside their HTML, so client navigations reuse the build-time content on every runtime instead of rendering the route again.
 - Client navigations now accept RSC responses with error statuses, so custom 404 pages render instead of failing with an invalid payload error.

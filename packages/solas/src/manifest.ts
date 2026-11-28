@@ -169,6 +169,7 @@ function isArtifactFile(value: unknown): value is Prerender.File {
 		value === 'prelude' ||
 		value === 'postponed' ||
 		value === 'metadata' ||
-		value === 'shell'
+		value === 'shell' ||
+		value === 'page'
 	)
 }

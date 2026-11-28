@@ -265,6 +265,58 @@ function prepareStagedPatch(
  * Its root is the page itself, so the client can decode it without going
  * through the SegmentSlot client slot.
  */
+function replacePageBoundaries(value: unknown, rows: Rows, path: string): unknown {
+	if (typeof value === 'string' || !value || typeof value !== 'object') return value
+
+	if (Array.isArray(value)) {
+		if (isElement(value)) {
+			if (isSuspense(value[1], rows)) {
+				return [
+					'$',
+					'div',
+					value[2],
+					{
+						'data-ppr-boundary': path,
+						children: value[3].fallback ?? null,
+					},
+				]
+			}
+
+			const props = { ...value[3] }
+
+			if ('children' in props) {
+				props.children = replacePageChildren(props.children, rows, path)
+			}
+
+			return ['$', value[1], value[2], props]
+		}
+
+		return value.map((child, index) =>
+			replacePageBoundaries(child, rows, appendPath(path, index)),
+		)
+	}
+
+	return value
+}
+
+function replacePageChildren(children: unknown, rows: Rows, path: string): unknown {
+	if (isElement(children)) {
+		return replacePageBoundaries(children, rows, appendPath(path, 0))
+	}
+
+	if (Array.isArray(children)) {
+		return children.map((child, index) =>
+			replacePageBoundaries(child, rows, appendPath(path, index)),
+		)
+	}
+
+	if (children !== undefined) {
+		return replacePageBoundaries(children, rows, appendPath(path, 0))
+	}
+
+	return children
+}
+
 export function extractPagePayload(shell: string, pageId?: string) {
 	const rows = parsePayloadRowEntries(shell)
 	const root = rows.get('0')?.value
@@ -281,11 +333,20 @@ export function extractPagePayload(shell: string, pageId?: string) {
 	const shellPage = pageElement(root, rows, resolvedPageId, 'shell')
 	if (!shellPage) return null
 
-	const page = shellPage[3].children
-	const reachable = new Set<string>()
-	collectReferences(page, rows, reachable)
+	const pageReference = shellPage[3].children
+	const pageRow =
+		typeof pageReference === 'string'
+			? /^\$L([0-9a-f]+)$/.exec(pageReference)?.[1]
+			: undefined
+	const pageValue = pageRow ? rows.get(pageRow)?.value : pageReference
 
-	const output = [`0:${JSON.stringify(page)}`]
+	if (pageValue === undefined) return null
+
+	const pageTree = replacePageBoundaries(pageValue, rows, '')
+	const reachable = new Set<string>()
+	collectReferences(pageTree, rows, reachable)
+
+	const output = [`0:${JSON.stringify(pageTree)}`]
 
 	for (const [id, row] of rows) {
 		if (id === '0' || !reachable.has(id)) continue

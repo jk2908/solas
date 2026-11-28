@@ -27,10 +27,8 @@ describe('extractPagePayload', () => {
 		const page = extractPagePayload(shell, 'page')
 
 		expect(page).not.toBeNull()
-		expect(page?.startsWith('0:"$L2"')).toBe(true)
-		expect(page).toContain('2:["$","main"')
-		expect(page).toContain('3:["$","p"')
-		expect(page).toContain('8:"$Sreact.suspense"')
+		expect(page?.startsWith('0:["$","main"')).toBe(true)
+		expect(page).toContain('data-ppr-boundary')
 		expect(page).not.toContain('$L1')
 	})
 })
