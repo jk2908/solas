@@ -664,7 +664,9 @@ export function BrowserRouterProvider({
 						if (stream) {
 							const cachedPayload = await stream.payload
 							isShell = stream.type === 'ppr' && cachedPayload.segmentable === true
-							const pagePromise = isShell ? loadPageArtifact(path) : null
+							// cached segment payloads already contain their page root
+							const pagePromise =
+								isShell && !routerCache.getSegment(path) ? loadPageArtifact(path) : null
 
 							payload = cachedPayload
 
@@ -705,7 +707,10 @@ export function BrowserRouterProvider({
 
 					// start the page artifact with the shell response so the page
 					// and patch requests are not serialized behind shell decoding
-					const pagePromise = decoded.type === 'ppr' ? loadPageArtifact(path) : null
+					const pagePromise =
+						decoded.type === 'ppr' && !routerCache.getSegment(path)
+							? loadPageArtifact(path)
+							: null
 
 					// commit as soon as the RSC root is ready; bytes continue in the background
 					const loadedPayload = await decoded.payload

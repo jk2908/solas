@@ -369,10 +369,9 @@ function replacePageChildren(children: unknown, rows: Rows, path: string): unkno
 }
 
 /**
- * Remove the static page subtree from a PPR shell. The page slot remains so
- * the client can render its loading fallback, but no page rows are sent in the
- * shell. Row order is preserved: the RSC client expects the root row in its
- * original stream position.
+ * Remove the static page subtree from a PPR shell. The page slot remains in
+ * the shell contract, but no page rows are sent. Row order is preserved: the
+ * RSC client expects the root row in its original stream position.
  */
 export function stripPageFromShell(shell: string, pageId?: string) {
 	const rows = parsePayloadRowEntries(shell)

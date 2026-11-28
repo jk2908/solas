@@ -796,7 +796,7 @@ For types, the plugin writes `.cloudflare/types/index.d.ts` (bindings inferred f
 
 ### Static
 
-The static adapter sets `prerender: 'full'` so every route is rendered to HTML at build time, then assembles a directory any static host can serve. There is no server.
+The static adapter sets `prerender: 'full'` so every route is rendered to HTML at build time, then assembles a directory any static host can serve. There is no server, so routes that explicitly opt into `prerender: 'ppr'` are rejected with a build error.
 
 ```ts
 // vite.config.ts
