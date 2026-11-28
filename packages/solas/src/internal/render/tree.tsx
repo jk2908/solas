@@ -199,7 +199,7 @@ export function Tree({
 
 		return [
 			buildNode(0) ?? page,
-			<PprPatch key="ppr-patch" id="__ppr_patch" pageId={pageId ?? 'page'} />,
+			<PprPatch key="ppr-patch" id="__ppr_patch" pageId={pageId ?? 'page'} version={1} />,
 		]
 	}
 

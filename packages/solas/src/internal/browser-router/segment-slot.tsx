@@ -56,7 +56,8 @@ export function PageMarker(props: { segment: SegmentReference; children?: ReactN
 export function PprPatch(props: {
 	id?: string
 	pageId?: string
-	boundaries?: { index: number; node: ReactNode }[]
+	version?: number
+	boundaries?: { path: string; node: ReactNode }[]
 }) {
 	void props
 	return null
@@ -275,21 +276,34 @@ export function mergePprPage(shellPage: ReactNode, patchPage: ReactNode) {
 /**
  * Apply staged PPR boundaries to the static page tree from the shell.
  */
+function appendPath(path: string, index: number) {
+	return path ? `${path}.${index}` : String(index)
+}
+
 export function applyPprBoundaries(
 	page: ReactNode,
-	boundaries: { index: number; node: ReactNode }[],
+	boundaries: { path: string; node: ReactNode }[],
 ): ReactNode {
-	const byIndex = new Map<number, ReactNode>(
-		boundaries.map(boundary => [boundary.index, boundary.node] as const),
-	)
-	let index = 0
+	const byPath = new Map(boundaries.map(boundary => [boundary.path, boundary.node]))
 
-	function replace(node: ReactNode): ReactNode {
-		if (Array.isArray(node)) return node.map(replace)
+	function replaceChildren(children: ReactNode, path: string): ReactNode {
+		if (Array.isArray(children)) {
+			return children.map((child, index) => replace(child, appendPath(path, index)))
+		}
+
+		if (children === undefined) return children
+		return replace(children, appendPath(path, 0))
+	}
+
+	function replace(node: ReactNode, path: string): ReactNode {
+		if (Array.isArray(node)) {
+			return node.map((child, index) => replace(child, appendPath(path, index)))
+		}
+
 		if (!isValidElement(node)) return node
 
 		if (isSuspenseElement(node)) {
-			const boundary = byIndex.get(index++)
+			const boundary = byPath.get(path)
 			if (!boundary) return node
 
 			return cloneElement(node, undefined, resolveLazyNode(boundary))
@@ -298,10 +312,10 @@ export function applyPprBoundaries(
 		const props = node.props as { children?: ReactNode }
 		if (!('children' in props)) return node
 
-		return cloneElement(node, undefined, replace(props.children))
+		return cloneElement(node, undefined, replaceChildren(props.children, path))
 	}
 
-	return replace(page)
+	return replace(page, '')
 }
 
 /**
@@ -319,7 +333,8 @@ export function collectSegments(
 	let ppr:
 		| {
 				pageId: string
-				boundaries: { index: number; node: ReactNode }[]
+				version?: number
+				boundaries: { path: string; node: ReactNode }[]
 		  }
 		| undefined
 
@@ -327,14 +342,16 @@ export function collectSegments(
 		const props = value.props as {
 			id?: string
 			pageId?: string
-			boundaries?: { index: number; node: ReactNode }[]
+			version?: number
+			boundaries?: { path: string; node: ReactNode }[]
 		}
 
 		if (props.id === '__ppr_patch') {
 			ppr = {
 				pageId: props.pageId ?? '',
+				version: props.version,
 				boundaries: (props.boundaries ?? []).map(boundary => ({
-					index: boundary.index,
+					path: boundary.path,
 					node: resolveLazyNode(boundary.node),
 				})),
 			}

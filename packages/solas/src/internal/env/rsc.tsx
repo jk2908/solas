@@ -76,7 +76,8 @@ export type RscPayload = {
 	segmentable?: boolean
 	ppr?: {
 		pageId: string
-		boundaries: { index: number; node: React.ReactNode }[]
+		version?: number
+		boundaries: { path: string; node: React.ReactNode }[]
 	}
 	params?: Record<string, string | string[]>
 	cache?: {
@@ -315,6 +316,7 @@ async function createPayload({
 	const segmentType = request.headers.get(`x-${Config.SLUG}-segment`)
 	const shellSegment = segmentType === 'shell'
 	const patchSegment = segmentType === 'patch'
+	const fullPatch = request.headers.get(`x-${Config.SLUG}-ppr-full`) === '1'
 	const prerenderMode = effectivePrerenderMode ?? reconciled?.prerender
 	const routeType: Route.PrerenderMode | 'dynamic' =
 		prerenderMode === 'full' ? 'full' : prerenderMode === 'ppr' ? 'ppr' : 'dynamic'
@@ -340,11 +342,22 @@ async function createPayload({
 	// the RSC boundary
 	const payloadParams = match ? { ...match.params } : undefined
 	let dynamicLayouts: string[] = []
+	let pageShell: string | null = null
 
 	if (patchSegment && match) dynamicLayouts = await loadDynamicLayouts(pathname)
+	if (patchSegment && routeType === 'ppr' && match?.paths.page) {
+		pageShell = await loadShell(pathname)
+	}
 	const patchLayouts =
 		patchSegment && match
-			? requiredLayoutIds(routerState, match.paths.layouts, match.params, dynamicLayouts)
+			? pageShell
+				? dynamicLayouts
+				: requiredLayoutIds(
+						routerState,
+						match.paths.layouts,
+						match.params,
+						dynamicLayouts,
+					)
 			: undefined
 	const segmentHeads =
 		patchSegment && match?.metadataSegments
@@ -448,8 +461,6 @@ async function createPayload({
 
 	// check if this route is a candidate for ppr
 	const ppr = routeType === 'ppr'
-	const pageShell =
-		patchSegment && ppr && match.paths.page ? await loadShell(pathname) : null
 	const collection = new Metadata.Collection(baseMetadata)
 	const metadata = collection
 		.add(
@@ -531,7 +542,14 @@ async function createPayload({
 		// PPR page patches only need the request-time boundaries. The static
 		// page rows already live in the shell payload, so strip them from the
 		// patch before it reaches the browser.
-		if (patchSegment && ppr && pageShell && match.paths.page && !redirectState.current) {
+		if (
+			patchSegment &&
+			ppr &&
+			pageShell &&
+			!fullPatch &&
+			match.paths.page &&
+			!redirectState.current
+		) {
 			const [stageSource, fallback] = stream.tee()
 
 			try {

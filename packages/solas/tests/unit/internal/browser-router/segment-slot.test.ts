@@ -83,7 +83,7 @@ describe('applyPprBoundaries', () => {
 			),
 			createElement('p', null, 'Static footer'),
 		)
-		const boundaries = [{ index: 0, node: createElement('p', null, 'Dynamic content') }]
+		const boundaries = [{ path: '1', node: createElement('p', null, 'Dynamic content') }]
 
 		const markup = renderToStaticMarkup(
 			createElement(Fragment, null, applyPprBoundaries(page, boundaries)),

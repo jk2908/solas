@@ -506,7 +506,7 @@ export function BrowserRouterProvider({
 						)
 
 						const cachedRoot =
-							cachedPayload.ppr && shellPage
+							cachedPayload.ppr?.version === 1 && shellPage
 								? applyPprBoundaries(shellPage, cachedPayload.ppr.boundaries)
 								: mergePprPage(shellPage, cachedPayload.root)
 
@@ -540,13 +540,45 @@ export function BrowserRouterProvider({
 						return BrowserRouter.toCacheKey(res.url, window.location.origin) ?? undefined
 					}
 
-					const decoded = decodeRscResponse(res)
+					let decoded = decodeRscResponse(res)
 
 					if (!decoded || decoded.segment !== 'patch') {
 						throw new InvalidNavigationPayloadError()
 					}
 
-					const patch = await decoded.payload
+					let patch = await decoded.payload
+
+					// The staged payload depends on the shell page. If it is not
+					// available, ask for the full page patch instead of leaving the
+					// shell showing its fallback.
+					if (patch.ppr && !shellPage) {
+						const fullRes = await performNavigationFetch(path, {
+							headers: {
+								[`x-${Config.SLUG}-segment`]: 'patch',
+								[`x-${Config.SLUG}-ppr-full`]: '1',
+								[`x-${Config.SLUG}-router-state`]: JSON.stringify({
+									tree: previousState.tree,
+									params: previousState.params,
+									cachedLayouts: layoutCache.ids(),
+								}),
+							},
+							signal: ctrl.signal,
+						})
+
+						if (fullRes.redirected) {
+							return (
+								BrowserRouter.toCacheKey(fullRes.url, window.location.origin) ?? undefined
+							)
+						}
+
+						const fullDecoded = decodeRscResponse(fullRes)
+						if (!fullDecoded || fullDecoded.segment !== 'patch') {
+							throw new InvalidNavigationPayloadError()
+						}
+
+						decoded = fullDecoded
+						patch = await decoded.payload
+					}
 
 					// staged PPR boundaries are decoded from rows that follow the
 					// root; wait for the stream before resolving them
@@ -558,7 +590,8 @@ export function BrowserRouterProvider({
 						(id): id is string => typeof id === 'string',
 					)
 					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-					const pprPatch = collected.page ? undefined : (collected.ppr ?? patch.ppr)
+					const pprPatch =
+						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 					const pageRoot =
 						pprPatch && shellPage
 							? applyPprBoundaries(shellPage, pprPatch.boundaries)
@@ -811,7 +844,8 @@ export function BrowserRouterProvider({
 				routerCache.ttl,
 			)
 
-			const pprPatch = collected.page ? undefined : (collected.ppr ?? patch.ppr)
+			const pprPatch =
+				collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 			if (!collected.page && !pprPatch) return
 
 			const pagePayload = {

@@ -24,7 +24,8 @@ describe('stagePprPatch', () => {
 
 		expect(staged).not.toBeNull()
 		expect(staged).toContain('__ppr_patch')
-		expect(staged).toContain('"boundaries":[{"index":0,"node":"$L5"}]')
+		expect(staged).toContain('"version":1')
+		expect(staged).toContain('"boundaries":[{"path":"0","node":"$L5"}]')
 		expect(staged).toContain('5:["$","p",null,{"children":"Dynamic"}]')
 		expect(staged).toContain('1:I["module",[],"PprPatch",1]')
 		expect(staged).not.toContain('3:["$","main"')

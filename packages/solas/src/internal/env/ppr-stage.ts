@@ -79,11 +79,33 @@ function findElement(
 	return null
 }
 
-function collectSuspense(value: unknown, rows: Rows, result: Element[]) {
+type Boundary = { path: string; element: Element }
+
+function appendPath(path: string, index: number) {
+	return path ? `${path}.${index}` : String(index)
+}
+
+function collectSuspense(value: unknown, rows: Rows, result: Boundary[]) {
 	const seen = new Set<unknown>()
 	const resolved = new Set<string>()
 
-	function visit(value: unknown, insideSuspense: boolean) {
+	function visitChildren(children: unknown, path: string, insideSuspense: boolean) {
+		if (isElement(children)) {
+			visit(children, appendPath(path, 0), insideSuspense)
+			return
+		}
+
+		if (Array.isArray(children)) {
+			for (let index = 0; index < children.length; index++) {
+				visit(children[index], appendPath(path, index), insideSuspense)
+			}
+			return
+		}
+
+		if (children !== undefined) visit(children, appendPath(path, 0), insideSuspense)
+	}
+
+	function visit(value: unknown, path: string, insideSuspense: boolean) {
 		if (typeof value === 'string') {
 			const id = /^\$L([0-9a-f]+)$/.exec(value)?.[1]
 			if (!id || resolved.has(id)) return
@@ -92,7 +114,7 @@ function collectSuspense(value: unknown, rows: Rows, result: Element[]) {
 			if (!row) return
 
 			resolved.add(id)
-			visit(row.value, insideSuspense)
+			visit(row.value, path, insideSuspense)
 			return
 		}
 
@@ -103,23 +125,27 @@ function collectSuspense(value: unknown, rows: Rows, result: Element[]) {
 			const suspense = isSuspense(value[1], rows)
 
 			if (suspense && !insideSuspense) {
-				result.push(value)
+				result.push({ path, element: value })
 				return
 			}
 
-			visit(value[3], insideSuspense || suspense)
+			visitChildren(value[3].children, path, insideSuspense || suspense)
 			return
 		}
 
 		if (Array.isArray(value)) {
-			for (const child of value) visit(child, insideSuspense)
+			for (let index = 0; index < value.length; index++) {
+				visit(value[index], appendPath(path, index), insideSuspense)
+			}
 			return
 		}
 
-		for (const child of Object.values(value)) visit(child, insideSuspense)
+		for (const child of Object.values(value)) {
+			visit(child, path, insideSuspense)
+		}
 	}
 
-	visit(value, false)
+	visit(value, '', false)
 }
 
 function pageElement(
@@ -200,19 +226,25 @@ export function stagePprPatch(patch: string, shell: string, pageId: string) {
 
 	if (!shellPage || !patchPage || !marker) return null
 
-	const shellSuspense: Element[] = []
-	const patchSuspense: Element[] = []
+	const shellSuspense: Boundary[] = []
+	const patchSuspense: Boundary[] = []
 	collectSuspense(shellPage[3].children, shellRows, shellSuspense)
 	collectSuspense(patchPage[3].children, patchRows, patchSuspense)
 
 	if (shellSuspense.length !== patchSuspense.length) return null
+	if (
+		shellSuspense.some((boundary, index) => boundary.path !== patchSuspense[index]?.path)
+	) {
+		return null
+	}
 
 	// keep the page marker metadata but remove the request-time page subtree
 	patchPage[3].children = null
 	marker[3].pageId = pageId
-	marker[3].boundaries = patchSuspense.map((node, index) => ({
-		index,
-		node: node[3].children,
+	marker[3].version = 1
+	marker[3].boundaries = patchSuspense.map(boundary => ({
+		path: boundary.path,
+		node: boundary.element[3].children,
 	}))
 
 	const root = patchRoot as Record<string, unknown>
