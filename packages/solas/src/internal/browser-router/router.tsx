@@ -586,15 +586,7 @@ export function BrowserRouterProvider({
 					const targetIds = (patch.segments?.layouts ?? []).filter(
 						(id): id is string => typeof id === 'string',
 					)
-					let collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-
-					// staged PPR boundaries are decoded from rows that follow the
-					// root; wait for the stream before resolving them
-					if (collected.ppr && !collected.page) {
-						await decoded.bytes
-						collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-					}
-
+					const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
 					const pprPatch =
 						collected.page || collected.ppr?.version !== 1 ? undefined : collected.ppr
 					const pageRoot =
@@ -836,11 +828,7 @@ export function BrowserRouterProvider({
 			const targetIds = (patch.segments?.layouts ?? []).filter(
 				(id): id is string => typeof id === 'string',
 			)
-			let collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-			if (collected.ppr && !collected.page) {
-				await decoded.bytes
-				collected = collectSegments(patch.root, targetIds, patch.segments?.page)
-			}
+			const collected = collectSegments(patch.root, targetIds, patch.segments?.page)
 
 			resolveLayoutNodes(
 				layoutCache,

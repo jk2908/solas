@@ -5,6 +5,7 @@ import {
 	createContext,
 	isValidElement,
 	Suspense,
+	use,
 	useContext,
 	type ReactElement,
 	type ReactNode,
@@ -280,6 +281,39 @@ function appendPath(path: string, index: number) {
 	return path ? `${path}.${index}` : String(index)
 }
 
+function LazyBoundary({ payload }: { payload: Promise<ReactNode> }) {
+	return use(payload)
+}
+
+function PprBoundary({ node }: { node: ReactNode }) {
+	if (
+		typeof node === 'object' &&
+		node !== null &&
+		(node as { $$typeof?: unknown }).$$typeof === Symbol.for('react.lazy')
+	) {
+		const payload = (node as { _payload?: Promise<ReactNode> })._payload
+		if (payload) return <LazyBoundary payload={payload} />
+	}
+
+	return node
+}
+
+function renderableBoundary(node: ReactNode): ReactNode {
+	if (node == null) return null
+	if (typeof node === 'string' || typeof node === 'number') return node
+	if (Array.isArray(node)) return node
+	if (isValidElement(node)) return node
+
+	if (
+		typeof node === 'object' &&
+		(node as { $$typeof?: unknown }).$$typeof === Symbol.for('react.lazy')
+	) {
+		return <PprBoundary node={node} />
+	}
+
+	return resolveLazyNode(node)
+}
+
 export function applyPprBoundaries(
 	page: ReactNode,
 	boundaries: { path: string; node: ReactNode }[],
@@ -306,7 +340,7 @@ export function applyPprBoundaries(
 			const boundary = byPath.get(path)
 			if (!boundary) return node
 
-			return cloneElement(node, undefined, resolveLazyNode(boundary))
+			return cloneElement(node, undefined, renderableBoundary(boundary))
 		}
 
 		const props = node.props as { children?: ReactNode }
@@ -367,7 +401,7 @@ export function collectSegments(
 				version: props.version,
 				boundaries: (props.boundaries ?? []).map(boundary => ({
 					path: boundary.path,
-					node: resolveLazyNode(boundary.node),
+					node: boundary.node,
 				})),
 			}
 			return false
