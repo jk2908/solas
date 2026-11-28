@@ -68,7 +68,7 @@ export async function browser(config: BrowserConfig = {}) {
 				segments={p.segments}
 				params={p.params}
 				config={config}>
-				<RedirectBoundary key={`${p.url.pathname}${p.url.search ?? ''}`}>
+				<RedirectBoundary resetKey={`${p.url.pathname}${p.url.search ?? ''}`}>
 					<ErrorBoundary fallback={null}>
 						<Suspense fallback={null}>{p.root}</Suspense>
 					</ErrorBoundary>

@@ -9,22 +9,32 @@ import { isRedirect, toRedirect, type Redirect } from './redirect.js'
 export type Props = {
 	fallback: ((error: BoundaryError) => React.ReactNode) | React.ReactNode
 	children: React.ReactNode
+	resetKey?: string
 }
 
 class Boundary extends Component<
 	Props,
 	{
 		error: BoundaryError | null
+		resetKey?: string
 	}
 > {
 	constructor(props: Props) {
 		super(props)
 
-		this.state = { error: null }
+		this.state = { error: null, resetKey: props.resetKey }
 	}
 
 	static getDerivedStateFromError(error: Error) {
 		return { error }
+	}
+
+	static getDerivedStateFromProps(props: Props, state: { resetKey?: string }) {
+		if (props.resetKey !== state.resetKey) {
+			return { error: null, resetKey: props.resetKey }
+		}
+
+		return null
 	}
 
 	render() {
@@ -53,9 +63,16 @@ function BrowserRedirect({ redirect }: { redirect: Redirect }) {
  * server it leaves a meta refresh for streaming responses; in the browser it
  * hands the redirect to the router.
  */
-export function RedirectBoundary({ children }: { children: React.ReactNode }) {
+export function RedirectBoundary({
+	children,
+	resetKey,
+}: {
+	children: React.ReactNode
+	resetKey?: string
+}) {
 	return (
 		<Boundary
+			resetKey={resetKey}
 			fallback={err => {
 				if (!isRedirect(err)) throw err
 
