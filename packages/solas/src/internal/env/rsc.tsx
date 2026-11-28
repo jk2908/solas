@@ -1187,6 +1187,7 @@ export function createHandler(
 				'Cache-Control': 'public, max-age=0, must-revalidate',
 				'Content-Type': 'text/x-component; charset=utf-8',
 				[`x-${Config.SLUG}-ppr-page`]: '1',
+				[`x-${Config.SLUG}-ppr-page-version`]: '1',
 				Vary: 'accept',
 			},
 			status: 200,

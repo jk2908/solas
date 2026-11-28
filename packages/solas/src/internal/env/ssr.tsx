@@ -195,7 +195,11 @@ async function prerender(rscStream: ReadableStream<Uint8Array>, opts: Opts = {})
 		const [htmlPayload, shellPayload] = partialPayload.tee()
 		const shellSource = await new Response(shellPayload).text()
 		const shell = completeShellPayload(shellSource)
-		const page = extractPagePayload(shell) ?? undefined
+		const page = extractPagePayload(shell)
+
+		if (!page) {
+			throw new Error(`Failed to extract the PPR page artifact for ${route}`)
+		}
 
 		return {
 			schema,
