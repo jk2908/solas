@@ -116,6 +116,66 @@ export function addNonceToBootstrap(html: string, nonce: string) {
 }
 
 /**
+ * Add the nonce to inline script and style tags that don't already have one.
+ * Dynamic responses use a nonce policy, but React and framework-rendered tags
+ * are not guaranteed to carry the nonce themselves.
+ */
+export function addNonceToInlineTags(html: string, nonce: string) {
+	return html.replace(/<(script|style)\b([^>]*)>/gi, (match, tag, attrs) => {
+		if (/\bnonce\s*=/i.test(attrs)) return match
+
+		return `<${tag}${attrs} nonce="${escapeAttribute(nonce)}">`
+	})
+}
+
+/**
+ * Apply {@link addNonceToInlineTags} to a stream without depending on tag
+ * boundaries lining up with chunks.
+ */
+export function addNonceToInlineTagsStream(
+	source: ReadableStream<Uint8Array>,
+	nonce: string | undefined,
+) {
+	if (!nonce) return source
+
+	const value = nonce
+	const decoder = new TextDecoder()
+	const encoder = new TextEncoder()
+	let pending = ''
+
+	function process(text: string) {
+		if (!text) return
+		return encoder.encode(addNonceToInlineTags(text, value))
+	}
+
+	return source.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				const text = pending + decoder.decode(chunk, { stream: true })
+				const open = text.lastIndexOf('<')
+
+				if (open >= 0 && text.indexOf('>', open) === -1) {
+					pending = text.slice(open)
+					const ready = process(text.slice(0, open))
+					if (ready) controller.enqueue(ready)
+					return
+				}
+
+				pending = ''
+				const ready = process(text)
+				if (ready) controller.enqueue(ready)
+			},
+			flush(controller) {
+				const text = pending + decoder.decode()
+				pending = ''
+				const ready = process(text)
+				if (ready) controller.enqueue(ready)
+			},
+		}),
+	)
+}
+
+/**
  * Add a CSP meta tag to a static document.
  */
 export function injectMetaTag(html: string, policy: string) {

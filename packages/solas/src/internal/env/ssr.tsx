@@ -10,6 +10,7 @@ import { getVersion } from '../../utils/version.js'
 
 import type { RscPayload } from './rsc.js'
 import { BrowserRouterProvider } from '../browser-router/router.js'
+import { addNonceToInlineTagsStream } from '../csp.js'
 import {
 	isHttpException,
 	toHttpException,
@@ -105,7 +106,9 @@ async function ssr(rscStream: ReadableStream<Uint8Array>, opts: Opts = {}) {
 			},
 		})
 
-		return prelude.pipeThrough(injectPayload(s2, { nonce }))
+		const html = addNonceToInlineTagsStream(prelude, nonce)
+
+		return html.pipeThrough(injectPayload(s2, { nonce }))
 	}
 
 	const htmlStream = await renderToReadableStream(<A payloadPromise={payloadPromise} />, {
@@ -123,7 +126,9 @@ async function ssr(rscStream: ReadableStream<Uint8Array>, opts: Opts = {}) {
 		},
 	})
 
-	return htmlStream.pipeThrough(injectPayload(s2, { nonce }))
+	const html = addNonceToInlineTagsStream(htmlStream, nonce)
+
+	return html.pipeThrough(injectPayload(s2, { nonce }))
 }
 
 /**
@@ -270,11 +275,13 @@ async function resume(
 		},
 	)
 
+	const html = addNonceToInlineTagsStream(htmlStream, opts.nonce)
+
 	// cached ppr preludes already embed the static payload, so resume usually
 	// only needs to send the html completion scripts
-	if (opts.injectPayload === false) return htmlStream
+	if (opts.injectPayload === false) return html
 
-	return htmlStream.pipeThrough(injectPayload(s2, { nonce: opts.nonce }))
+	return html.pipeThrough(injectPayload(s2, { nonce: opts.nonce }))
 }
 
 export type SSRModule = {

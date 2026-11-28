@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.27.1
+
+### Fixes
+
+- Dynamic HTML responses now add the request CSP nonce to inline script and style tags, including React bootstrap scripts and framework-rendered styles.
+
 ## 0.27.0
 
 ### Breaking
