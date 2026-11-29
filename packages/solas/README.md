@@ -1001,12 +1001,14 @@ The policy belongs to the document and remains active during client navigation. 
 Pass the request nonce to inline elements you render:
 
 ```tsx
-const nonce = (await headers()).get('x-nonce')
+import { nonce } from '@jk2908/solas/server'
 
-return <style nonce={nonce}>{`body { margin: 0 }`}</style>
+const value = nonce()
+
+return <style nonce={value}>{`body { margin: 0 }`}</style>
 ```
 
-The same applies to inline `<script>` elements. Add `'unsafe-eval'` in development for React error stacks.
+The accessor is synchronous, does not call `dynamic()`, and returns `undefined` during build/prerender. Static pages are hash-authorised instead. Use `(await headers()).get('x-nonce')` only when the component is already request-time and you want the header form. The same applies to inline `<script>` elements. Add `'unsafe-eval'` in development for React error stacks.
 
 For fully hash-based pages, use `script-src 'self'` rather than `'strict-dynamic'`; browsers do not propagate hash trust to dynamic imports. Dynamic and PPR responses can use `'strict-dynamic'` because their bootstrap script has a nonce.
 

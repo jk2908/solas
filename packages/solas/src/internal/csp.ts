@@ -116,23 +116,11 @@ export function addNonceToBootstrap(html: string, nonce: string) {
 }
 
 /**
- * Add the nonce to inline script and style tags that don't already have one.
- * Dynamic responses use a nonce policy, but React and framework-rendered tags
- * are not guaranteed to carry the nonce themselves.
+ * Add the nonce to the React bootstrap script in a streaming HTML response.
+ * Only the bootstrap tag is touched; other inline tags are the application's
+ * responsibility.
  */
-export function addNonceToInlineTags(html: string, nonce: string) {
-	return html.replace(/<(script|style)\b([^>]*)>/gi, (match, tag, attrs) => {
-		if (/\bnonce\s*=/i.test(attrs)) return match
-
-		return `<${tag}${attrs} nonce="${escapeAttribute(nonce)}">`
-	})
-}
-
-/**
- * Apply {@link addNonceToInlineTags} to a stream without depending on tag
- * boundaries lining up with chunks.
- */
-export function addNonceToInlineTagsStream(
+export function addNonceToBootstrapStream(
 	source: ReadableStream<Uint8Array>,
 	nonce: string | undefined,
 ) {
@@ -145,7 +133,7 @@ export function addNonceToInlineTagsStream(
 
 	function process(text: string) {
 		if (!text) return
-		return encoder.encode(addNonceToInlineTags(text, value))
+		return encoder.encode(addNonceToBootstrap(text, value))
 	}
 
 	return source.pipeThrough(

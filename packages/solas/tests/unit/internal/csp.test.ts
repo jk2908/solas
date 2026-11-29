@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
 	addHashesToPolicy,
-	addNonceToInlineTags,
-	addNonceToInlineTagsStream,
+	addNonceToBootstrapStream,
 	buildPolicy,
 	resolveNonce,
 } from '../../../src/internal/csp.js'
@@ -185,35 +184,17 @@ describe('buildPolicy', () => {
 	})
 })
 
-describe('addNonceToInlineTags', () => {
-	it('adds a nonce to inline scripts and styles only when missing', () => {
-		const html = [
-			'<script id="_R_">boot()</script>',
-			'<style data-precedence="default">.a{}</style>',
-			'<script nonce="existing">keep()</script>',
-			'<script src="/app.js"></script>',
-		].join('')
-
-		expect(addNonceToInlineTags(html, 'abc')).toBe(
-			[
-				'<script id="_R_" nonce="abc">boot()</script>',
-				'<style data-precedence="default" nonce="abc">.a{}</style>',
-				'<script nonce="existing">keep()</script>',
-				'<script src="/app.js" nonce="abc"></script>',
-			].join(''),
-		)
-	})
-
-	it('handles tags split across stream chunks', async () => {
+describe('addNonceToBootstrapStream', () => {
+	it('adds a nonce to the React bootstrap script across chunks', async () => {
 		const source = new ReadableStream<Uint8Array>({
 			start(controller) {
-				controller.enqueue(new TextEncoder().encode('<style data-pre'))
-				controller.enqueue(new TextEncoder().encode('cedence="default">.a{}</style>'))
+				controller.enqueue(new TextEncoder().encode('<html><script id="_R_"'))
+				controller.enqueue(new TextEncoder().encode('>boot()</script></html>'))
 				controller.close()
 			},
 		})
-		const html = await new Response(addNonceToInlineTagsStream(source, 'abc')).text()
+		const html = await new Response(addNonceToBootstrapStream(source, 'abc')).text()
 
-		expect(html).toBe('<style data-precedence="default" nonce="abc">.a{}</style>')
+		expect(html).toBe('<html><script id="_R_" nonce="abc">boot()</script></html>')
 	})
 })

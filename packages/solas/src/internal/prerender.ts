@@ -13,11 +13,7 @@ import type { AssetRef, Assets } from './assets.js'
 import type { CspHashes } from './csp.js'
 import * as Config from '../config.js'
 import { nodeAssets } from './assets.js'
-import {
-	addNonceToBootstrap,
-	addNonceToInlineTags,
-	addNonceToInlineTagsStream,
-} from './csp.js'
+import { addNonceToBootstrap } from './csp.js'
 import { parsePayloadRows } from './env/flight.js'
 import { toPathPattern } from './http-router/utils.js'
 
@@ -327,18 +323,18 @@ export function composePreludeAndResume(
 	return new ReadableStream<Uint8Array>({
 		async start(controller) {
 			// send everything before the closing tags so the resume stream can be injected
-			let head = prelude.slice(0, splitAt)
+			const head = prelude.slice(0, splitAt)
 
-			// the shell's scripts are hash-authorised, but the bootstrap and the
-			// resume output need the request nonce for dynamic imports and inline tags
-			if (nonce) head = addNonceToInlineTags(head, nonce)
+			// the shell's scripts are hash-authorised, but the bootstrap also needs
+			// the request nonce so its dynamic import can load the module graph and
+			// so client code can read the document nonce later
 			controller.enqueue(encoder.encode(nonce ? addNonceToBootstrap(head, nonce) : head))
 
 			// resumeStream is the html React emits when it resumes postponed work for this page. Its
 			// first chunk begins with an extra `</body></html>` pair, then continues with the
 			// resumed scripts and markup for the unfinished work. Strip that leading
 			// pair once, then pass the rest through unchanged
-			const reader = addNonceToInlineTagsStream(resumeStream, nonce).getReader()
+			const reader = resumeStream.getReader()
 			let strippedLeadingClose = false
 
 			try {

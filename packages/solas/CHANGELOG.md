@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.2
+
+### Features
+
+- Added a synchronous server `nonce()` accessor for request-time inline tags. It does not call `dynamic()` and returns `undefined` during build/prerender.
+
+### Fixes
+
+- Request-time HTML now adds the CSP nonce to the React bootstrap script directly instead of rewriting every inline script and style tag. Application-owned inline tags must receive the nonce from `nonce()`.
+
 ## 0.27.1
 
 ### Fixes
