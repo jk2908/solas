@@ -189,8 +189,18 @@ function parseRouterState(value: string | null) {
  * Work out which layout nodes a patch still needs. The client supplies its
  * current tree and cached layout IDs; unchanged cached nodes are omitted.
  */
-function segmentId(path: string) {
-	return hash(path)
+const segmentIds = new Map<string, string>()
+
+/**
+ * Get the stable opaque ID for a source segment path.
+ */
+function getSegmentId(path: string) {
+	const cached = segmentIds.get(path)
+	if (cached) return cached
+
+	const id = hash(path)
+	segmentIds.set(path, id)
+	return id
 }
 
 function requiredLayoutIds(
@@ -364,7 +374,7 @@ async function createPayload({
 			? match
 					.metadataSegments({ params: match.params, error: match.error })
 					.map(({ id, tasks }) => ({
-						id: segmentId(id),
+						id: getSegmentId(id),
 						metadata: new Metadata.Collection(baseMetadata).add(...tasks).run(),
 					}))
 			: undefined
@@ -473,9 +483,9 @@ async function createPayload({
 
 	const error = match.error ? toHttpExceptionLike(match.error) : undefined
 	const layoutSegmentIds = match.paths.layouts.map(layout =>
-		layout ? segmentId(layout) : null,
+		layout ? getSegmentId(layout) : null,
 	)
-	const pageSegmentId = match.paths.page ? segmentId(match.paths.page) : null
+	const pageSegmentId = match.paths.page ? getSegmentId(match.paths.page) : null
 
 	const root = (
 		<Tree
