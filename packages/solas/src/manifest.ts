@@ -2,6 +2,7 @@ import { normalisePath } from './utils/path.js'
 import { isRecord, isStringArray } from './utils/validation.js'
 
 import type { Assets } from './internal/assets.js'
+import type { HttpException } from './internal/navigation/http-exception.js'
 import type { CspConfig } from './types.js'
 import * as Config from './config.js'
 import { nodeAssets } from './internal/assets.js'
@@ -150,7 +151,9 @@ export async function loadManifest(assets: Assets = nodeAssets) {
 
 			errors = {}
 
-			for (const status of [401, 403, 404, 500] as const) {
+			const errorStatuses: HttpException.StatusCode[] = [401, 403, 404, 500]
+
+			for (const status of errorStatuses) {
 				const entry = value.errors[status]
 
 				if (entry === undefined) continue

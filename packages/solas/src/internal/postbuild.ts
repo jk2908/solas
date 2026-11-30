@@ -6,6 +6,7 @@ import { createLogger } from '../utils/logger.js'
 import { normalisePath } from '../utils/path.js'
 
 import type { BuildManifest, CspConfig } from '../types.js'
+import type { HttpException } from './navigation/http-exception.js'
 import * as Config from '../config.js'
 import * as Manifest from '../manifest.js'
 import { loadClientAssetManifest, loadClientAssetsByRoute } from './client-css.js'
@@ -260,13 +261,13 @@ export async function postbuild(
 			: manifest.prerenderRoutes[0]
 
 		if (errorRoute) {
-			const errorStatuses: Prerender.ErrorStatus[] = [401, 403, 404, 500]
+			const errorStatuses: HttpException.StatusCode[] = [401, 403, 404, 500]
 
 			for (const status of errorStatuses) {
 				const result = await Prerender.get(app, errorRoute, {
 					base: manifest.base,
 					origin: manifest.url,
-					error: status,
+					errorStatus: status,
 				})
 
 				if ('error' in result || 'status' in result) {
@@ -291,15 +292,16 @@ export async function postbuild(
 				await fs.mkdir(path.dirname(path.join(staticRoot, htmlPath)), {
 					recursive: true,
 				})
+
 				await fs.writeFile(path.join(staticRoot, htmlPath), artifact.html)
-				await fs.writeFile(
-					path.join(staticRoot, rscPath),
-					await Prerender.getRscPayload(app, errorRoute, {
-						base: manifest.base,
-						origin: manifest.url,
-						error: status,
-					}),
-				)
+
+				const rsc = await Prerender.getRscPayload(app, errorRoute, {
+					base: manifest.base,
+					origin: manifest.url,
+					errorStatus: status,
+				})
+
+				await fs.writeFile(path.join(staticRoot, rscPath), rsc)
 
 				if (status === 404 && htmlPath !== '404.html') {
 					await fs.writeFile(path.join(staticRoot, '404.html'), artifact.html)

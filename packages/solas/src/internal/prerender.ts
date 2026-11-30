@@ -11,6 +11,7 @@ import { getVersion } from '../utils/version.js'
 import type { BuildContext } from '../types.js'
 import type { AssetRef, Assets } from './assets.js'
 import type { CspHashes } from './csp.js'
+import type { HttpException } from './navigation/http-exception.js'
 import * as Config from '../config.js'
 import { nodeAssets } from './assets.js'
 import { addNonceToBootstrap } from './csp.js'
@@ -22,7 +23,6 @@ const logger = createLogger('prerender')
 const DEFAULT_CONCURRENCY = 4
 
 export type Mode = 'full' | 'ppr'
-export type ErrorStatus = 401 | 403 | 404 | 500
 export type File = 'html' | 'prelude' | 'postponed' | 'metadata' | 'shell' | 'page'
 
 export type Value = {
@@ -45,7 +45,7 @@ export type Artifact = {
 }
 
 export type ArtifactManifest = Record<string, Artifact>
-export type ErrorArtifactManifest = Partial<Record<ErrorStatus, Artifact>>
+export type ErrorArtifactManifest = Partial<Record<HttpException.StatusCode, Artifact>>
 
 /**
  * Check whether a file name is safe to join under an artifact directory.
@@ -137,14 +137,17 @@ export function staticRscPath(pathname: string, mode: 'always' | 'never') {
 /**
  * Static output path for a prerendered error document.
  */
-export function errorStaticPath(status: ErrorStatus, mode: 'always' | 'never') {
+export function errorStaticPath(
+	status: HttpException.StatusCode,
+	mode: 'always' | 'never',
+) {
 	return staticRoutePath(`/${status}`, mode)
 }
 
 /**
  * RSC payload path for a prerendered error document.
  */
-export function errorRscPath(status: ErrorStatus, mode: 'always' | 'never') {
+export function errorRscPath(status: HttpException.StatusCode, mode: 'always' | 'never') {
 	return staticRscPath(`/${status}`, mode)
 }
 
@@ -527,7 +530,7 @@ export function getDynamicRouteList(
 export async function get(
 	app: { fetch: (req: Request) => Promise<Response> },
 	route: string,
-	opts: { origin?: string; base?: string; error?: ErrorStatus },
+	opts: { origin?: string; base?: string; errorStatus?: HttpException.StatusCode },
 ) {
 	const url = `${opts.origin ?? `http://${Config.SLUG}.local`}${applyBasePath(route, opts.base)}`
 
@@ -537,7 +540,9 @@ export async function get(
 				Accept: 'text/html',
 				[`x-${Config.SLUG}-prerender`]: '1',
 				[`x-${Config.SLUG}-prerender-artifact`]: '1',
-				...(opts.error ? { [`x-${Config.SLUG}-error`]: String(opts.error) } : {}),
+				...(opts.errorStatus
+					? { [`x-${Config.SLUG}-error`]: String(opts.errorStatus) }
+					: {}),
 			},
 		}),
 	)
@@ -562,7 +567,7 @@ export async function get(
 export async function getRscPayload(
 	app: { fetch: (req: Request) => Promise<Response> },
 	route: string,
-	opts: { origin?: string; base?: string; error?: ErrorStatus },
+	opts: { origin?: string; base?: string; errorStatus?: HttpException.StatusCode },
 ) {
 	const url = `${opts.origin ?? `http://${Config.SLUG}.local`}${applyBasePath(route, opts.base)}`
 
@@ -570,12 +575,14 @@ export async function getRscPayload(
 		new Request(url, {
 			headers: {
 				Accept: 'text/x-component',
-				...(opts.error ? { [`x-${Config.SLUG}-error`]: String(opts.error) } : {}),
+				...(opts.errorStatus
+					? { [`x-${Config.SLUG}-error`]: String(opts.errorStatus) }
+					: {}),
 			},
 		}),
 	)
 
-	if (!(res instanceof Response) || (!res.ok && !opts.error)) {
+	if (!(res instanceof Response) || (!res.ok && !opts.errorStatus)) {
 		throw new SolasError(
 			ErrorCode.RscPayloadMissing,
 			`the RSC payload for ${route} was not served`,

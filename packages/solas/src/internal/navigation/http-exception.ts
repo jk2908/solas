@@ -44,7 +44,7 @@ export class HttpException extends Error {
 /**
  * Status type predicate.
  */
-function isStatusCode(value: unknown): value is HttpException.StatusCode {
+export function isStatusCode(value: unknown): value is HttpException.StatusCode {
 	return value === 401 || value === 403 || value === 404 || value === 500
 }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.1
+
+### Fixes
+
+- Reused `HttpException.StatusCode` for prerender error artifacts and renamed the internal prerender option to `errorStatus`.
+- Documented the static-host RSC 404 fallback in the client router.
+
 ## 0.28.0
 
 ### Features

@@ -27,6 +27,7 @@ import { Metadata } from '../metadata.js'
 import {
 	HttpException,
 	isHttpException,
+	isStatusCode,
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
@@ -1233,13 +1234,9 @@ export function createHandler(
 		})
 	}
 
-	function isErrorStatus(status: number): status is 401 | 403 | 404 | 500 {
-		return status === 401 || status === 403 || status === 404 || status === 500
-	}
-
 	async function serveErrorPrerender(req: Request, status: number) {
 		if (import.meta.env.DEV) return null
-		if (!isErrorStatus(status)) return null
+		if (!isStatusCode(status)) return null
 		if (!runtimeManifest?.errors) return null
 
 		const error = runtimeManifest.errors[status]
@@ -1329,7 +1326,7 @@ export function createHandler(
 	 * client navigation can insert from another route.
 	 */
 	function errorArtifactForStatus(status: number) {
-		if (!isErrorStatus(status)) return
+		if (!isStatusCode(status)) return
 
 		return runtimeManifest?.errors?.[status]
 	}

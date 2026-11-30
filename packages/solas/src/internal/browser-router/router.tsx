@@ -705,6 +705,7 @@ export function BrowserRouterProvider({
 						res.status === 404 &&
 						!res.headers.get('content-type')?.includes('text/x-component')
 					) {
+						// static hosts cannot serve an RSC error payload for an unknown path
 						window.location.assign(path)
 						return path
 					}
