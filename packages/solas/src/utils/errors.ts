@@ -45,12 +45,6 @@ export const ErrorCode = {
 	HttpMiddlewareNextMultiple: 'SOLAS_HTTP_MIDDLEWARE_NEXT_MULTIPLE',
 } as const
 
-/**
- * Base class for errors raised by Solas.
- *
- * Messages are plain sentences with no `[scope]:` prefix. `code` is the stable
- * machine-readable identifier, and `hint` is the one-line fix for a human.
- */
 export class SolasError extends Error implements Solas.Error {
 	readonly code: Solas.ErrorCode
 	readonly hint?: string
