@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.1
+
+### Fixes
+
+- Added a shared bounded `LruCache` for segment IDs, page artifacts, and layout cache storage.
+
 ## 0.29.0
 
 ### Breaking

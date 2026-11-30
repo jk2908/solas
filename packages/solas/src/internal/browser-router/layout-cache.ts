@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { LruCache } from '../../utils/lru.js'
+
 import { createInvalidationMatcher } from './invalidation-pattern.js'
 import { layoutSegmentKey, type LayoutCacheParams } from './layout-cache-key.js'
 
@@ -25,11 +27,12 @@ const WILDCARD_PATH = '*'
  * be reused across routes without being tied to a single URL.
  */
 export class LayoutCache {
-	#entries = new Map<string, Entry>()
+	#cache: LruCache<string, Entry>
 	enabled: boolean
 	maxEntries: number
 
 	constructor({ enabled = true, maxEntries = 100 }: LayoutCacheOptions = {}) {
+		this.#cache = new LruCache(maxEntries)
 		this.enabled = enabled
 		this.maxEntries = maxEntries
 	}
@@ -41,18 +44,14 @@ export class LayoutCache {
 		if (!this.enabled) return undefined
 
 		const key = layoutSegmentKey(id, params)
-		const entry = this.#entries.get(key)
+		const entry = this.#cache.get(key)
 
 		if (!entry) return undefined
 
 		if (entry.expiresAt <= Date.now()) {
-			this.#entries.delete(key)
+			this.#cache.delete(key)
 			return undefined
 		}
-
-		// refresh the LRU position
-		this.#entries.delete(key)
-		this.#entries.set(key, entry)
 
 		return entry
 	}
@@ -91,7 +90,7 @@ export class LayoutCache {
 		if (!this.enabled) return
 
 		const key = layoutSegmentKey(id, params)
-		const paths = this.#entries.get(key)?.paths ?? new Set<string>()
+		const paths = this.#cache.get(key)?.paths ?? new Set<string>()
 
 		const entry = {
 			id,
@@ -102,10 +101,7 @@ export class LayoutCache {
 
 		if (options.path) this.#addPath(entry, options.path)
 
-		this.#entries.delete(key)
-		this.#entries.set(key, entry)
-
-		this.#trim()
+		this.#cache.set(key, entry)
 	}
 
 	/**
@@ -124,11 +120,11 @@ export class LayoutCache {
 
 		const now = Date.now()
 
-		for (const [key, entry] of this.#entries) {
-			if (entry.expiresAt <= now) this.#entries.delete(key)
+		for (const [key, entry] of this.#cache.entries()) {
+			if (entry.expiresAt <= now) this.#cache.delete(key)
 		}
 
-		return [...new Set([...this.#entries.values()].map(entry => entry.id))]
+		return [...new Set([...this.#cache.values()].map(entry => entry.id))]
 	}
 
 	/**
@@ -140,13 +136,13 @@ export class LayoutCache {
 
 		const matches = createInvalidationMatcher(path, scope)
 
-		for (const [key, entry] of this.#entries) {
+		for (const [key, entry] of this.#cache.entries()) {
 			if (
 				entry.paths.size === 0 ||
 				entry.paths.has(WILDCARD_PATH) ||
 				[...entry.paths].some(item => matches(item))
 			) {
-				this.#entries.delete(key)
+				this.#cache.delete(key)
 			}
 		}
 	}
@@ -155,7 +151,7 @@ export class LayoutCache {
 	 * Drop everything. Used by HMR, refresh, and full invalidation.
 	 */
 	clear() {
-		this.#entries.clear()
+		this.#cache.clear()
 	}
 
 	#addPath(entry: Entry, path: string) {
@@ -168,13 +164,5 @@ export class LayoutCache {
 		}
 
 		entry.paths.add(path)
-	}
-
-	#trim() {
-		while (this.#entries.size > this.maxEntries) {
-			const oldest = this.#entries.keys().next().value
-			if (oldest === undefined) return
-			this.#entries.delete(oldest)
-		}
 	}
 }

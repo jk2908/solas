@@ -5,6 +5,7 @@ import { renderToReadableStream } from '@vitejs/plugin-rsc/rsc'
 import { applyBasePath, normaliseBasePath, stripBasePath } from '../../utils/base-path.js'
 import { hash } from '../../utils/hash.js'
 import { createLogger } from '../../utils/logger.js'
+import { LruCache } from '../../utils/lru.js'
 import { normalisePath, trimTrailingSlash } from '../../utils/path.js'
 
 import type { Solas } from '../../solas.js'
@@ -189,14 +190,14 @@ function parseRouterState(value: string | null) {
  * Work out which layout nodes a patch still needs. The client supplies its
  * current tree and cached layout IDs; unchanged cached nodes are omitted.
  */
-const segmentIds = new Map<string, string>()
+const segmentIds = new LruCache<string, string>(1024)
 
 /**
  * Get the stable opaque ID for a source segment path.
  */
 function getSegmentId(path: string) {
 	const cached = segmentIds.get(path)
-	if (cached) return cached
+	if (cached !== undefined) return cached
 
 	const id = hash(path)
 	segmentIds.set(path, id)
