@@ -45,16 +45,6 @@ export const ErrorCode = {
 	HttpMiddlewareNextMultiple: 'SOLAS_HTTP_MIDDLEWARE_NEXT_MULTIPLE',
 } as const
 
-export type SolasErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]
-
-export type SolasErrorOptions = {
-	/**
-	 * A short suggestion that helps the reader fix the problem.
-	 */
-	hint?: string
-	cause?: unknown
-}
-
 /**
  * Base class for errors raised by Solas.
  *
@@ -62,10 +52,10 @@ export type SolasErrorOptions = {
  * machine-readable identifier, and `hint` is the one-line fix for a human.
  */
 export class SolasError extends Error implements Solas.Error {
-	readonly code: SolasErrorCode
+	readonly code: Solas.ErrorCode
 	readonly hint?: string
 
-	constructor(code: SolasErrorCode, message: string, options: SolasErrorOptions = {}) {
+	constructor(code: Solas.ErrorCode, message: string, options: Solas.ErrorOptions = {}) {
 		super(message, { cause: options.cause })
 
 		this.name = 'SolasError'

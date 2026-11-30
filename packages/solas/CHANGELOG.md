@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.5
+
+### Fixes
+
+- Consolidated public error types under `Solas.ErrorCode` and `Solas.ErrorOptions`.
+
 ## 0.28.4
 
 ### Fixes

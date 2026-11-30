@@ -1,6 +1,6 @@
 import type { cloudflare as cloudflareVitePlugin } from '@cloudflare/vite-plugin'
 
-import type { SolasErrorCode } from './utils/errors.js'
+import { ErrorCode as SolasErrorCodes } from './utils/errors.js'
 
 import type { HttpRouter } from './internal/http-router/router.js'
 import type { HttpException } from './internal/navigation/http-exception.js'
@@ -16,7 +16,7 @@ export namespace Solas {
 	export interface Routes {}
 
 	export interface Error extends NativeError {
-		readonly code: SolasErrorCode
+		readonly code: ErrorCode
 		readonly hint?: string
 	}
 
@@ -32,7 +32,15 @@ export namespace Solas {
 		[Config.REQUEST_META_KEY]: RequestMeta
 	}
 
-	export type ErrorCode = SolasErrorCode
+	export type ErrorCode = (typeof SolasErrorCodes)[keyof typeof SolasErrorCodes]
+
+	export type ErrorOptions = {
+		/**
+		 * A short suggestion that helps the reader fix the problem.
+		 */
+		hint?: string
+		cause?: unknown
+	}
 
 	export type StaticAdapterOptions = {
 		/**

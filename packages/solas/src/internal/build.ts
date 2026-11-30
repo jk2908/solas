@@ -3,16 +3,12 @@ import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import {
-	ErrorCode,
-	SolasError,
-	type SolasErrorCode,
-	type SolasErrorOptions,
-} from '../utils/errors.js'
+import { ErrorCode, SolasError } from '../utils/errors.js'
 import { hash } from '../utils/hash.js'
 import { createLogger } from '../utils/logger.js'
 import { normalisePath } from '../utils/path.js'
 
+import type { Solas } from '../solas.js'
 import type {
 	BuildContext,
 	Endpoint,
@@ -73,7 +69,7 @@ type PreparedSegment = ScanResult['segments'][number] & {
 }
 
 class BuildError extends SolasError {
-	constructor(code: SolasErrorCode, message: string, options: SolasErrorOptions = {}) {
+	constructor(code: Solas.ErrorCode, message: string, options: Solas.ErrorOptions = {}) {
 		super(code, message, options)
 		this.name = 'BuildError'
 	}
