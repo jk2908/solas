@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.2
+
+### Fixes
+
+- The shared LRU cache exposes native Map iterators instead of generator wrappers.
+
 ## 0.29.1
 
 ### Fixes
