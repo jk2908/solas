@@ -79,7 +79,7 @@ export function createHttpRouter(
 	manifest: Manifest,
 	importMap: ImportMap,
 	rsc: (req: Solas.Request) => Response | Promise<Response>,
-	serveFullPrerender?: (req: Request) => Promise<Response | null>,
+	serveFullPrerender?: (req: Solas.Request) => Promise<Response | null>,
 ) {
 	const router = new HttpRouter({
 		trailingSlash: config.trailingSlash,

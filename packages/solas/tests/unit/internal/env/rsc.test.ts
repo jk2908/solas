@@ -12,9 +12,11 @@ vi.mock('@vitejs/plugin-rsc/rsc', () => ({
 	),
 }))
 
+import type { HttpRouter } from '../../../../src/internal/http-router/router.js'
 import type { RuntimeConfig } from '../../../../src/types.js'
 import * as Config from '../../../../src/config.js'
 import { createHandler } from '../../../../src/internal/env/rsc.js'
+import { HttpException } from '../../../../src/internal/navigation/http-exception.js'
 import { Redirect } from '../../../../src/internal/navigation/redirect.js'
 import { createSegment } from '../../../utils.js'
 
@@ -262,5 +264,64 @@ describe('createHandler', () => {
 		expect(response.status).toBe(200)
 		expect(response.headers.get(`x-${Config.SLUG}-route-type`)).toBe('full')
 		expect(response.body).not.toBeNull()
+	})
+
+	it('renders a request-time error in dynamic mode on a PPR route', async () => {
+		const handler = createHandler(
+			config,
+			{ '/writing': createSegment('/writing', { prerender: 'ppr' }) },
+			{ 'p_/writing': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/writing', {
+				headers: {
+					accept: 'text/x-component',
+					[`x-${Config.SLUG}-error`]: '404',
+				},
+			}),
+		)
+
+		expect(response.status).toBe(404)
+		expect(response.headers.get(`x-${Config.SLUG}-route-type`)).toBe('dynamic')
+	})
+
+	it('does not serve a full artifact when middleware marks an error', async () => {
+		vi.stubEnv('DEV', false)
+
+		const middleware: HttpRouter.Middleware = (req, next) => {
+			req[Config.REQUEST_META_KEY].error = new HttpException(404, 'Missing')
+			return next()
+		}
+
+		const assets = {
+			exists: async () => true,
+			readText: async () => '0:{"root":"full"}',
+			readBuffer: async () => new Response('static-full').arrayBuffer(),
+			mimeType: () => 'application/octet-stream',
+		}
+
+		const handler = createHandler(
+			config,
+			{ '/about': createSegment('/about', { prerender: 'full' }) },
+			{ 'p_/about': { middlewares: [middleware] } },
+			{
+				assets,
+				runtimeManifest: {
+					artifacts: { '/about': { mode: 'full', files: ['html'] } },
+					publicFiles: new Set(),
+				},
+			},
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(response.status).toBe(404)
+		expect(response.headers.get(`x-${Config.SLUG}-route-type`)).toBe('dynamic')
+		expect(await response.text()).not.toBe('static-full')
 	})
 })

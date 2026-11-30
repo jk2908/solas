@@ -327,8 +327,16 @@ async function createPayload({
 	const patchSegment = segmentType === 'patch'
 	const fullPatch = request.headers.get(`x-${Config.SLUG}-ppr-full`) === '1'
 	const prerenderMode = effectivePrerenderMode ?? reconciled?.prerender
+	// request-time errors are not covered by a prerendered artifact, even when
+	// the matched route or its artifact is full/ppr
 	const routeType: Route.PrerenderMode | 'dynamic' =
-		prerenderMode === 'full' ? 'full' : prerenderMode === 'ppr' ? 'ppr' : 'dynamic'
+		!prerender && reconciled?.error
+			? 'dynamic'
+			: prerenderMode === 'full'
+				? 'full'
+				: prerenderMode === 'ppr'
+					? 'ppr'
+					: 'dynamic'
 
 	// ppr prefetches render the static layout shell with a page slot; patch
 	// prefetches must render the patch itself, and dynamic routes prefetch in full
@@ -1251,8 +1259,9 @@ export function createHandler(
 		})
 	}
 
-	async function serveFullPrerender(req: Request) {
+	async function serveFullPrerender(req: Solas.Request) {
 		if (import.meta.env.DEV) return null
+		if (req[Config.REQUEST_META_KEY].error) return null
 		if (req.headers.get(`x-${Config.SLUG}-prerender-artifact`) === '1') return null
 		if (!runtimeManifest) return null
 
