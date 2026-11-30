@@ -821,7 +821,7 @@ export function createHandler(
 	 * converts the payload into component, HTML, or prerender artifact responses, and
 	 * applies the final status and headers.
 	 */
-	function errorMessage(status: HttpException.StatusCode) {
+	function getErrorMessage(status: HttpException.StatusCode) {
 		switch (status) {
 			case 401:
 				return 'Unauthorised'
@@ -843,7 +843,7 @@ export function createHandler(
 		) {
 			request[Config.REQUEST_META_KEY].error = new HttpException(
 				requestedError,
-				errorMessage(requestedError),
+				getErrorMessage(requestedError),
 			)
 		}
 

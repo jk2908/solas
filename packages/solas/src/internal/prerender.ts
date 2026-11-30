@@ -522,7 +522,7 @@ export function getDynamicRouteList(
 		.filter(r => !r.includes(':') && !r.includes('*'))
 }
 
-function prerenderHeaders(
+function createPrerenderHeaders(
 	accept: string,
 	options: { errorStatus?: HttpException.StatusCode; includeArtifact?: boolean } = {},
 ) {
@@ -554,7 +554,7 @@ export async function get(
 
 	const res = await app.fetch(
 		new Request(url, {
-			headers: prerenderHeaders('text/html', {
+			headers: createPrerenderHeaders('text/html', {
 				errorStatus: opts.errorStatus,
 				includeArtifact: true,
 			}),
@@ -587,7 +587,9 @@ export async function getRscPayload(
 
 	const res = await app.fetch(
 		new Request(url, {
-			headers: prerenderHeaders('text/x-component', { errorStatus: opts.errorStatus }),
+			headers: createPrerenderHeaders('text/x-component', {
+				errorStatus: opts.errorStatus,
+			}),
 		}),
 	)
 

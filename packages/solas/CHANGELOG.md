@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.4
+
+### Fixes
+
+- Renamed the internal error message and prerender header helpers for clarity.
+
 ## 0.28.3
 
 ### Fixes
