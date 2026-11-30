@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.3
+
+### Fixes
+
+- Request-time errors render dynamically instead of inheriting a matched route's `full` or `ppr` mode, so error responses receive a consistent CSP nonce.
+- Full prerender artifacts are not served when middleware marks the request as failed.
+
 ## 0.29.2
 
 ### Fixes
