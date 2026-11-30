@@ -40,16 +40,16 @@ export class LruCache<K, V> {
 		return this.#entries.size
 	}
 
-	*entries() {
-		yield* this.#entries
+	entries() {
+		return this.#entries.entries()
 	}
 
-	*keys() {
-		yield* this.#entries.keys()
+	keys() {
+		return this.#entries.keys()
 	}
 
-	*values() {
-		yield* this.#entries.values()
+	values() {
+		return this.#entries.values()
 	}
 
 	#trim() {
