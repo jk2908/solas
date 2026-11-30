@@ -3,6 +3,7 @@ import type { ReactFormState } from 'react-dom/client'
 import { renderToReadableStream } from '@vitejs/plugin-rsc/rsc'
 
 import { applyBasePath, normaliseBasePath, stripBasePath } from '../../utils/base-path.js'
+import { hash } from '../../utils/hash.js'
 import { createLogger } from '../../utils/logger.js'
 import { normalisePath, trimTrailingSlash } from '../../utils/path.js'
 
@@ -188,6 +189,10 @@ function parseRouterState(value: string | null) {
  * Work out which layout nodes a patch still needs. The client supplies its
  * current tree and cached layout IDs; unchanged cached nodes are omitted.
  */
+function segmentId(path: string) {
+	return hash(path)
+}
+
 function requiredLayoutIds(
 	state: ReturnType<typeof parseRouterState>,
 	layoutIds: (string | null)[],
@@ -359,7 +364,7 @@ async function createPayload({
 			? match
 					.metadataSegments({ params: match.params, error: match.error })
 					.map(({ id, tasks }) => ({
-						id,
+						id: segmentId(id),
 						metadata: new Metadata.Collection(baseMetadata).add(...tasks).run(),
 					}))
 			: undefined
@@ -467,6 +472,10 @@ async function createPayload({
 		.run()
 
 	const error = match.error ? toHttpExceptionLike(match.error) : undefined
+	const layoutSegmentIds = match.paths.layouts.map(layout =>
+		layout ? segmentId(layout) : null,
+	)
+	const pageSegmentId = match.paths.page ? segmentId(match.paths.page) : null
 
 	const root = (
 		<Tree
@@ -474,11 +483,11 @@ async function createPayload({
 			params={match.params}
 			error={error}
 			ui={match.ui}
-			layoutIds={match.paths.layouts}
+			layoutIds={layoutSegmentIds}
 			shell={shell && !patchSegment}
 			patch={patchSegment}
 			layoutFilter={patchLayouts}
-			pageId={match.paths.page}
+			pageId={pageSegmentId}
 			segmentHeads={segmentHeads}
 		/>
 	)
@@ -492,8 +501,8 @@ async function createPayload({
 		metadata,
 		type: routeType,
 		segments: {
-			layouts: match.paths.layouts,
-			page: match.paths.page ?? null,
+			layouts: layoutSegmentIds,
+			page: pageSegmentId,
 		},
 		segmentable: shell,
 		params: payloadParams,
@@ -545,7 +554,12 @@ async function createPayload({
 			match.paths.page &&
 			!redirectState.current
 		) {
-			stream = stagePprPatchStream(stream, pageShell, match.paths.page, pageArtifact)
+			stream = stagePprPatchStream(
+				stream,
+				pageShell,
+				pageSegmentId ?? match.paths.page,
+				pageArtifact,
+			)
 		}
 
 		return {

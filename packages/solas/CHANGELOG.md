@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0
+
+### Breaking
+
+- RSC segment IDs are now opaque build hashes instead of source file paths. Client router state, layout cache keys, page markers, and patch staging use the same IDs. Rebuild all prerender artifacts after upgrading.
+
 ## 0.28.5
 
 ### Fixes
