@@ -522,6 +522,24 @@ export function getDynamicRouteList(
 		.filter(r => !r.includes(':') && !r.includes('*'))
 }
 
+function prerenderHeaders(
+	accept: string,
+	options: { errorStatus?: HttpException.StatusCode; includeArtifact?: boolean } = {},
+) {
+	const headers = new Headers({ Accept: accept })
+
+	if (options.includeArtifact) {
+		headers.set(`x-${Config.SLUG}-prerender`, '1')
+		headers.set(`x-${Config.SLUG}-prerender-artifact`, '1')
+	}
+
+	if (options.errorStatus) {
+		headers.set(`x-${Config.SLUG}-error`, String(options.errorStatus))
+	}
+
+	return headers
+}
+
 /**
  * Function to prerender a single route by making a request to the route with special headers, and returning the
  * result which includes either the prerender artifact or an error/status code if the prerendering failed or was
@@ -536,14 +554,10 @@ export async function get(
 
 	const res = await app.fetch(
 		new Request(url, {
-			headers: {
-				Accept: 'text/html',
-				[`x-${Config.SLUG}-prerender`]: '1',
-				[`x-${Config.SLUG}-prerender-artifact`]: '1',
-				...(opts.errorStatus
-					? { [`x-${Config.SLUG}-error`]: String(opts.errorStatus) }
-					: {}),
-			},
+			headers: prerenderHeaders('text/html', {
+				errorStatus: opts.errorStatus,
+				includeArtifact: true,
+			}),
 		}),
 	)
 
@@ -573,12 +587,7 @@ export async function getRscPayload(
 
 	const res = await app.fetch(
 		new Request(url, {
-			headers: {
-				Accept: 'text/x-component',
-				...(opts.errorStatus
-					? { [`x-${Config.SLUG}-error`]: String(opts.errorStatus) }
-					: {}),
-			},
+			headers: prerenderHeaders('text/x-component', { errorStatus: opts.errorStatus }),
 		}),
 	)
 

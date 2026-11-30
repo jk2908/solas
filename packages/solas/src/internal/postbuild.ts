@@ -260,6 +260,7 @@ export async function postbuild(
 			? '/'
 			: manifest.prerenderRoutes[0]
 
+		// global error documents are only useful to a static host
 		if (manifest.adapter === 'static' && errorRoute) {
 			const errorStatuses: HttpException.StatusCode[] = [401, 403, 404, 500]
 

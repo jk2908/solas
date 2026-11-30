@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.3
+
+### Fixes
+
+- Simplified the internal prerender error request headers and shared error status messages.
+
 ## 0.28.2
 
 ### Fixes

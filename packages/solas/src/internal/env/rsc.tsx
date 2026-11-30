@@ -27,6 +27,7 @@ import { Metadata } from '../metadata.js'
 import {
 	HttpException,
 	isHttpException,
+	isStatusCode,
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
@@ -820,25 +821,29 @@ export function createHandler(
 	 * converts the payload into component, HTML, or prerender artifact responses, and
 	 * applies the final status and headers.
 	 */
+	function errorMessage(status: HttpException.StatusCode) {
+		switch (status) {
+			case 401:
+				return 'Unauthorised'
+			case 403:
+				return 'Forbidden'
+			case 404:
+				return 'Not found'
+			case 500:
+				return 'Internal Server Error'
+		}
+	}
+
 	async function createResponse(request: Solas.Request) {
 		const requestedError = Number(request.headers.get(`x-${Config.SLUG}-error`))
 
 		if (
 			request[Config.REQUEST_META_KEY].error === undefined &&
-			(requestedError === 401 ||
-				requestedError === 403 ||
-				requestedError === 404 ||
-				requestedError === 500)
+			isStatusCode(requestedError)
 		) {
 			request[Config.REQUEST_META_KEY].error = new HttpException(
 				requestedError,
-				requestedError === 404
-					? 'Not found'
-					: requestedError === 401
-						? 'Unauthorised'
-						: requestedError === 403
-							? 'Forbidden'
-							: 'Internal Server Error',
+				errorMessage(requestedError),
 			)
 		}
 
