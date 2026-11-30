@@ -27,7 +27,6 @@ import { Metadata } from '../metadata.js'
 import {
 	HttpException,
 	isHttpException,
-	isStatusCode,
 	toHttpException,
 	toHttpExceptionLike,
 } from '../navigation/http-exception.js'
@@ -843,18 +842,6 @@ export function createHandler(
 			)
 		}
 
-		const metaError = request[Config.REQUEST_META_KEY].error
-		const errorStatus = isHttpException(metaError)
-			? metaError.status
-			: metaError
-				? 500
-				: undefined
-
-		if (errorStatus && !request[Config.REQUEST_META_KEY].action) {
-			const errorArtifact = await serveErrorPrerender(request, errorStatus)
-			if (errorArtifact) return errorArtifact
-		}
-
 		if (request[Config.REQUEST_META_KEY].action) {
 			return withRevalidations(() => renderResponse(request))
 		}
@@ -1234,43 +1221,6 @@ export function createHandler(
 		})
 	}
 
-	async function serveErrorPrerender(req: Request, status: number) {
-		if (import.meta.env.DEV) return null
-		if (!isStatusCode(status)) return null
-		if (!runtimeManifest?.errors) return null
-
-		const error = runtimeManifest.errors[status]
-		if (!error) return null
-
-		const rsc = isRscRequest(req)
-		const pathname = rsc
-			? Prerender.errorRscPath(status, prerenderPathMode)
-			: Prerender.errorStaticPath(status, prerenderPathMode)
-
-		const res = await HttpRouter.serveStatic(
-			assets,
-			{ namespace: 'static', path: pathname },
-			req,
-			config.precompress,
-			rsc
-				? {
-						'Cache-Control': 'public, max-age=0, must-revalidate',
-						'Content-Type': 'text/x-component; charset=utf-8',
-						Vary: 'accept',
-						[`x-${Config.SLUG}-route-type`]: 'full',
-					}
-				: {
-						'Cache-Control': 'public, max-age=0, must-revalidate',
-						'Content-Type': 'text/html; charset=utf-8',
-						Vary: 'accept',
-					},
-		)
-
-		if (res.status === 404) return null
-
-		return new Response(res.body, { headers: res.headers, status })
-	}
-
 	async function serveFullPrerender(req: Request) {
 		if (import.meta.env.DEV) return null
 		if (req.headers.get(`x-${Config.SLUG}-prerender-artifact`) === '1') return null
@@ -1325,27 +1275,12 @@ export function createHandler(
 	 * immutable, while the union of prerendered styles also covers style tags a
 	 * client navigation can insert from another route.
 	 */
-	function errorArtifactForStatus(status: number) {
-		if (!isStatusCode(status)) return
-
-		return runtimeManifest?.errors?.[status]
-	}
-
 	function getCspHashes(req: Request, res: Response) {
 		if (!runtimeManifest) return
 
 		const contentType = res.headers.get('content-type')
 
 		if (!contentType?.toLowerCase().startsWith('text/html')) return
-
-		const errorArtifact = errorArtifactForStatus(res.status)
-
-		if (errorArtifact?.csp) {
-			return {
-				script: errorArtifact.csp.script,
-				style: [...new Set([...errorArtifact.csp.style, ...clientStyleHashes])],
-			}
-		}
 
 		const routedPath = stripBasePath(new URL(req.url).pathname, BASE_PATH)
 

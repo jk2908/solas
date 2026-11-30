@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.2
+
+### Fixes
+
+- Runtime error rendering now keeps using the nearest error boundary instead of intercepting with a global prerendered artifact. Static builds still emit the global error documents.
+
 ## 0.28.1
 
 ### Fixes
@@ -11,7 +17,7 @@
 
 ### Features
 
-- Prerender 401, 403, 404, and 500 error documents during the build, including their RSC payloads. The static adapter now emits `404.html` and status-specific error documents; server runtimes serve the matching artifact for request-time HTTP errors.
+- Prerender 401, 403, 404, and 500 error documents during the build, including their RSC payloads. The static adapter emits `404.html` and status-specific error documents. Server runtimes continue to resolve the nearest error boundary at request time.
 - Unknown client navigations on a static host now fall back to a full-document request when no RSC error payload is available.
 
 ### Fixes

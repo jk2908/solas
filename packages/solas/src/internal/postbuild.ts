@@ -260,7 +260,7 @@ export async function postbuild(
 			? '/'
 			: manifest.prerenderRoutes[0]
 
-		if (errorRoute) {
+		if (manifest.adapter === 'static' && errorRoute) {
 			const errorStatuses: HttpException.StatusCode[] = [401, 403, 404, 500]
 
 			for (const status of errorStatuses) {
