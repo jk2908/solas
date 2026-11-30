@@ -821,6 +821,39 @@ export function createHandler(
 	 * applies the final status and headers.
 	 */
 	async function createResponse(request: Solas.Request) {
+		const requestedError = Number(request.headers.get(`x-${Config.SLUG}-error`))
+
+		if (
+			request[Config.REQUEST_META_KEY].error === undefined &&
+			(requestedError === 401 ||
+				requestedError === 403 ||
+				requestedError === 404 ||
+				requestedError === 500)
+		) {
+			request[Config.REQUEST_META_KEY].error = new HttpException(
+				requestedError,
+				requestedError === 404
+					? 'Not found'
+					: requestedError === 401
+						? 'Unauthorised'
+						: requestedError === 403
+							? 'Forbidden'
+							: 'Internal Server Error',
+			)
+		}
+
+		const metaError = request[Config.REQUEST_META_KEY].error
+		const errorStatus = isHttpException(metaError)
+			? metaError.status
+			: metaError
+				? 500
+				: undefined
+
+		if (errorStatus && !request[Config.REQUEST_META_KEY].action) {
+			const errorArtifact = await serveErrorPrerender(request, errorStatus)
+			if (errorArtifact) return errorArtifact
+		}
+
 		if (request[Config.REQUEST_META_KEY].action) {
 			return withRevalidations(() => renderResponse(request))
 		}
@@ -1018,7 +1051,7 @@ export function createHandler(
 						'Content-Type': 'application/json; charset=utf-8',
 						Vary: 'accept',
 					},
-					status,
+					status: request.headers.has(`x-${Config.SLUG}-error`) ? 200 : status,
 				})
 			} catch (err) {
 				const recovered = await tryErrorRecovery(err)
@@ -1037,7 +1070,7 @@ export function createHandler(
 							'Content-Type': 'application/json; charset=utf-8',
 							Vary: 'accept',
 						},
-						status,
+						status: request.headers.has(`x-${Config.SLUG}-error`) ? 200 : status,
 					})
 				}
 
@@ -1200,6 +1233,47 @@ export function createHandler(
 		})
 	}
 
+	function isErrorStatus(status: number): status is 401 | 403 | 404 | 500 {
+		return status === 401 || status === 403 || status === 404 || status === 500
+	}
+
+	async function serveErrorPrerender(req: Request, status: number) {
+		if (import.meta.env.DEV) return null
+		if (!isErrorStatus(status)) return null
+		if (!runtimeManifest?.errors) return null
+
+		const error = runtimeManifest.errors[status]
+		if (!error) return null
+
+		const rsc = isRscRequest(req)
+		const pathname = rsc
+			? Prerender.errorRscPath(status, prerenderPathMode)
+			: Prerender.errorStaticPath(status, prerenderPathMode)
+
+		const res = await HttpRouter.serveStatic(
+			assets,
+			{ namespace: 'static', path: pathname },
+			req,
+			config.precompress,
+			rsc
+				? {
+						'Cache-Control': 'public, max-age=0, must-revalidate',
+						'Content-Type': 'text/x-component; charset=utf-8',
+						Vary: 'accept',
+						[`x-${Config.SLUG}-route-type`]: 'full',
+					}
+				: {
+						'Cache-Control': 'public, max-age=0, must-revalidate',
+						'Content-Type': 'text/html; charset=utf-8',
+						Vary: 'accept',
+					},
+		)
+
+		if (res.status === 404) return null
+
+		return new Response(res.body, { headers: res.headers, status })
+	}
+
 	async function serveFullPrerender(req: Request) {
 		if (import.meta.env.DEV) return null
 		if (req.headers.get(`x-${Config.SLUG}-prerender-artifact`) === '1') return null
@@ -1254,12 +1328,27 @@ export function createHandler(
 	 * immutable, while the union of prerendered styles also covers style tags a
 	 * client navigation can insert from another route.
 	 */
+	function errorArtifactForStatus(status: number) {
+		if (!isErrorStatus(status)) return
+
+		return runtimeManifest?.errors?.[status]
+	}
+
 	function getCspHashes(req: Request, res: Response) {
 		if (!runtimeManifest) return
 
 		const contentType = res.headers.get('content-type')
 
 		if (!contentType?.toLowerCase().startsWith('text/html')) return
+
+		const errorArtifact = errorArtifactForStatus(res.status)
+
+		if (errorArtifact?.csp) {
+			return {
+				script: errorArtifact.csp.script,
+				style: [...new Set([...errorArtifact.csp.style, ...clientStyleHashes])],
+			}
+		}
 
 		const routedPath = stripBasePath(new URL(req.url).pathname, BASE_PATH)
 

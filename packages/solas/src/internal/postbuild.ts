@@ -90,6 +90,7 @@ export async function postbuild(
 	])
 
 	const artifactManifest: Prerender.ArtifactManifest = {}
+	const errorManifest: Prerender.ErrorArtifactManifest = {}
 
 	if (manifest.prerenderRoutes.length > 0) {
 		const concurrency = Prerender.getConcurrency()
@@ -253,6 +254,66 @@ export async function postbuild(
 		}
 
 		await Promise.all(pendingWrites)
+
+		const errorRoute = manifest.prerenderRoutes.includes('/')
+			? '/'
+			: manifest.prerenderRoutes[0]
+
+		if (errorRoute) {
+			const errorStatuses: Prerender.ErrorStatus[] = [401, 403, 404, 500]
+
+			for (const status of errorStatuses) {
+				const result = await Prerender.get(app, errorRoute, {
+					base: manifest.base,
+					origin: manifest.url,
+					error: status,
+				})
+
+				if ('error' in result || 'status' in result) {
+					logger.warn(`Skipped ${status} error document: ${result.route}`)
+					continue
+				}
+
+				const artifact = result.artifact
+
+				if (artifact.mode !== 'full') {
+					logger.warn(`Skipped ${status} error document: not fully prerenderable`)
+					continue
+				}
+
+				const hashes = hashInlineAssets(artifact.html)
+				const csp =
+					hashes.script.length > 0 || hashes.style.length > 0 ? { csp: hashes } : {}
+
+				const htmlPath = Prerender.errorStaticPath(status, staticMode)
+				const rscPath = Prerender.errorRscPath(status, staticMode)
+
+				await fs.mkdir(path.dirname(path.join(staticRoot, htmlPath)), {
+					recursive: true,
+				})
+				await fs.writeFile(path.join(staticRoot, htmlPath), artifact.html)
+				await fs.writeFile(
+					path.join(staticRoot, rscPath),
+					await Prerender.getRscPayload(app, errorRoute, {
+						base: manifest.base,
+						origin: manifest.url,
+						error: status,
+					}),
+				)
+
+				if (status === 404 && htmlPath !== '404.html') {
+					await fs.writeFile(path.join(staticRoot, '404.html'), artifact.html)
+				}
+
+				errorManifest[status] = {
+					mode: 'full',
+					files: ['html'],
+					...csp,
+				}
+
+				logger.success(`${status} (full error)`)
+			}
+		}
 	}
 
 	if (csp) {
@@ -359,6 +420,7 @@ export async function postbuild(
 
 	const runtimeManifest = {
 		artifacts: artifactManifest,
+		errors: errorManifest,
 		publicFiles: [...manifest.publicFiles, ...generatedPublicFiles],
 		csp,
 		clientCssByRoute,

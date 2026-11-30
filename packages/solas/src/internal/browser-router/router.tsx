@@ -700,6 +700,15 @@ export function BrowserRouterProvider({
 					const res = await promise
 					const decoded = decodeRscResponse(res)
 
+					if (
+						!decoded &&
+						res.status === 404 &&
+						!res.headers.get('content-type')?.includes('text/x-component')
+					) {
+						window.location.assign(path)
+						return path
+					}
+
 					if (!decoded) throw new InvalidNavigationPayloadError()
 
 					// start the page artifact before decoding the shell so it overlaps the patch

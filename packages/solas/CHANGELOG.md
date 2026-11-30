@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.28.0
+
+### Features
+
+- Prerender 401, 403, 404, and 500 error documents during the build, including their RSC payloads. The static adapter now emits `404.html` and status-specific error documents; server runtimes serve the matching artifact for request-time HTTP errors.
+- Unknown client navigations on a static host now fall back to a full-document request when no RSC error payload is available.
+
+### Fixes
+
+- The static adapter applies CSP meta tags to prerendered error documents.
+
 ## 0.27.2
 
 ### Features

@@ -5,6 +5,7 @@ import type { Plugin, PluginOption } from 'vite'
 
 import { exists } from '../utils/fs.js'
 
+import type { Artifact } from '../internal/prerender.js'
 import type { Solas } from '../solas.js'
 import type { Adapter } from '../types.js'
 import * as Config from '../config.js'
@@ -66,39 +67,53 @@ function adapter(options: Solas.StaticAdapterOptions = {}) {
 
 				if (!csp) return
 
+				const directives = csp.directives
+
 				const mode = manifest.trailingSlash === 'always' ? 'always' : 'never'
+				const artifacts: [string, Artifact][] = Object.entries(manifest.artifacts)
+				for (const [status, artifact] of Object.entries(manifest.errors ?? {})) {
+					artifacts.push([`/${status}`, artifact])
+				}
+
 				const styleHashes = [
-					...new Set(
-						Object.values(manifest.artifacts).flatMap(
-							artifact => artifact.csp?.style ?? [],
-						),
-					),
+					...new Set(artifacts.flatMap(([, artifact]) => artifact.csp?.style ?? [])),
 				]
 
+				async function applyPolicy(
+					route: string,
+					artifact: (typeof artifacts)[number][1],
+				) {
+					if (artifact.mode !== 'full') return
+
+					const file = path.join(target, staticRoutePath(route, mode))
+
+					let html: string
+
+					try {
+						html = await fs.readFile(file, 'utf-8')
+					} catch {
+						return
+					}
+
+					const policy = buildPolicy(directives, {
+						hashes: {
+							script: artifact.csp?.script ?? [],
+							style: [...new Set([...(artifact.csp?.style ?? []), ...styleHashes])],
+						},
+					})
+
+					if (!policy) return
+
+					await fs.writeFile(file, injectMetaTag(html, policy))
+				}
+
 				await Promise.all(
-					Object.entries(manifest.artifacts).map(async ([route, artifact]) => {
-						if (artifact.mode !== 'full') return
+					artifacts.map(async ([route, artifact]) => {
+						await applyPolicy(route, artifact)
 
-						const file = path.join(target, staticRoutePath(route, mode))
-
-						let html: string
-
-						try {
-							html = await fs.readFile(file, 'utf-8')
-						} catch {
-							return
+						if (route === '/404' && mode === 'always') {
+							await applyPolicy('/404.html', artifact)
 						}
-
-						const policy = buildPolicy(csp.directives, {
-							hashes: {
-								script: artifact.csp?.script ?? [],
-								style: [...new Set([...(artifact.csp?.style ?? []), ...styleHashes])],
-							},
-						})
-
-						if (!policy) return
-
-						await fs.writeFile(file, injectMetaTag(html, policy))
 					}),
 				)
 			},

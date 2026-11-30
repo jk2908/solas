@@ -22,6 +22,7 @@ const logger = createLogger('prerender')
 const DEFAULT_CONCURRENCY = 4
 
 export type Mode = 'full' | 'ppr'
+export type ErrorStatus = 401 | 403 | 404 | 500
 export type File = 'html' | 'prelude' | 'postponed' | 'metadata' | 'shell' | 'page'
 
 export type Value = {
@@ -44,6 +45,7 @@ export type Artifact = {
 }
 
 export type ArtifactManifest = Record<string, Artifact>
+export type ErrorArtifactManifest = Partial<Record<ErrorStatus, Artifact>>
 
 /**
  * Check whether a file name is safe to join under an artifact directory.
@@ -130,6 +132,20 @@ export function staticRoutePath(pathname: string, mode: 'always' | 'never') {
  */
 export function staticRscPath(pathname: string, mode: 'always' | 'never') {
 	return staticRoutePath(pathname, mode).replace(/\.html$/, '.rsc.txt')
+}
+
+/**
+ * Static output path for a prerendered error document.
+ */
+export function errorStaticPath(status: ErrorStatus, mode: 'always' | 'never') {
+	return staticRoutePath(`/${status}`, mode)
+}
+
+/**
+ * RSC payload path for a prerendered error document.
+ */
+export function errorRscPath(status: ErrorStatus, mode: 'always' | 'never') {
+	return staticRscPath(`/${status}`, mode)
 }
 
 /**
@@ -511,7 +527,7 @@ export function getDynamicRouteList(
 export async function get(
 	app: { fetch: (req: Request) => Promise<Response> },
 	route: string,
-	opts: { origin?: string; base?: string },
+	opts: { origin?: string; base?: string; error?: ErrorStatus },
 ) {
 	const url = `${opts.origin ?? `http://${Config.SLUG}.local`}${applyBasePath(route, opts.base)}`
 
@@ -521,6 +537,7 @@ export async function get(
 				Accept: 'text/html',
 				[`x-${Config.SLUG}-prerender`]: '1',
 				[`x-${Config.SLUG}-prerender-artifact`]: '1',
+				...(opts.error ? { [`x-${Config.SLUG}-error`]: String(opts.error) } : {}),
 			},
 		}),
 	)
@@ -545,15 +562,20 @@ export async function get(
 export async function getRscPayload(
 	app: { fetch: (req: Request) => Promise<Response> },
 	route: string,
-	opts: { origin?: string; base?: string },
+	opts: { origin?: string; base?: string; error?: ErrorStatus },
 ) {
 	const url = `${opts.origin ?? `http://${Config.SLUG}.local`}${applyBasePath(route, opts.base)}`
 
 	const res = await app.fetch(
-		new Request(url, { headers: { Accept: 'text/x-component' } }),
+		new Request(url, {
+			headers: {
+				Accept: 'text/x-component',
+				...(opts.error ? { [`x-${Config.SLUG}-error`]: String(opts.error) } : {}),
+			},
+		}),
 	)
 
-	if (!(res instanceof Response) || !res.ok) {
+	if (!(res instanceof Response) || (!res.ok && !opts.error)) {
 		throw new SolasError(
 			ErrorCode.RscPayloadMissing,
 			`the RSC payload for ${route} was not served`,

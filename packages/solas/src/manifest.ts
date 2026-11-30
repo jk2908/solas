@@ -9,6 +9,7 @@ import * as Prerender from './internal/prerender.js'
 
 export type Manifest = {
 	artifacts: Prerender.ArtifactManifest
+	errors?: Prerender.ErrorArtifactManifest
 	publicFiles: ReadonlySet<string>
 	csp?: CspConfig
 	clientCssByRoute?: Record<string, string[]>
@@ -142,6 +143,49 @@ export async function loadManifest(assets: Assets = nodeAssets) {
 			parsedArtifacts[route] = artifact
 		}
 
+		let errors: Prerender.ErrorArtifactManifest | undefined
+
+		if (value.errors !== undefined) {
+			if (!isRecord(value.errors)) return null
+
+			errors = {}
+
+			for (const status of [401, 403, 404, 500] as const) {
+				const entry = value.errors[status]
+
+				if (entry === undefined) continue
+				if (!isRecord(entry)) return null
+				if (entry.mode !== 'full') return null
+
+				const artifact: Prerender.Artifact = { mode: 'full' }
+
+				if (entry.files !== undefined) {
+					if (!Array.isArray(entry.files)) return null
+
+					const parsedFiles: Prerender.File[] = []
+
+					for (const file of entry.files) {
+						if (!isArtifactFile(file)) return null
+
+						parsedFiles.push(file)
+					}
+
+					artifact.files = parsedFiles
+				}
+
+				if (entry.csp !== undefined) {
+					if (!isRecord(entry.csp)) return null
+					if (!isStringArray(entry.csp.script) || !isStringArray(entry.csp.style)) {
+						return null
+					}
+
+					artifact.csp = { script: entry.csp.script, style: entry.csp.style }
+				}
+
+				errors[status] = artifact
+			}
+		}
+
 		const parsedPublicFiles = new Set<string>()
 
 		for (const file of publicFiles ?? []) {
@@ -152,6 +196,7 @@ export async function loadManifest(assets: Assets = nodeAssets) {
 
 		return {
 			artifacts: parsedArtifacts,
+			errors,
 			publicFiles: parsedPublicFiles,
 			csp: cspConfig,
 			clientCssByRoute,
