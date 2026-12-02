@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.4
+
+### Features
+
+- Added a generated client route-mode map so prefetches that the selected cache mode cannot retain are skipped.
+- Added `router.cache.routeMap` to disable, filter, or bound the map. It is omitted when caching is off and defaults to a 1000-route cap.
+
 ## 0.29.3
 
 ### Fixes
