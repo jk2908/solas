@@ -133,9 +133,7 @@ export function parseBrowserConfig(config: PluginConfig): BrowserConfig {
 }
 
 /**
- * Validate the plugin configuration object, throwing an error if invalid.
- * @param input - The unvalidated configuration object.
- * @returns The typed and validated configuration object.
+ * Validate a configured origin.
  */
 function validateOrigin(value: unknown, label: string, errors: string[]) {
 	if (typeof value !== 'string') {
@@ -154,6 +152,42 @@ function validateOrigin(value: unknown, label: string, errors: string[]) {
 	}
 }
 
+/**
+ * Validate the client route map options.
+ */
+function validateRouteMap(value: unknown, errors: string[]) {
+	if (value === undefined || typeof value === 'boolean') return
+
+	if (!isRecord(value)) {
+		errors.push('router.cache.routeMap must be a boolean or an object')
+		return
+	}
+
+	for (const key of Object.keys(value)) {
+		if (key !== 'max' && key !== 'filter') {
+			errors.push(`Unknown router.cache.routeMap key: ${key}`)
+		}
+	}
+
+	const max = value.max
+	if (
+		max !== undefined &&
+		(typeof max !== 'number' || !Number.isInteger(max) || max <= 0)
+	) {
+		errors.push('router.cache.routeMap.max must be a positive integer')
+	}
+
+	const filter = value.filter
+	if (filter !== undefined && typeof filter !== 'function') {
+		errors.push('router.cache.routeMap.filter must be a function')
+	}
+}
+
+/**
+ * Validate the plugin configuration object, throwing an error if invalid.
+ * @param input - The unvalidated configuration object.
+ * @returns The typed and validated configuration object.
+ */
 export function validate(input: unknown, envUrl?: string) {
 	if (input === undefined) return {} satisfies PluginConfig
 
@@ -224,7 +258,8 @@ export function validate(input: unknown, envUrl?: string) {
 							key !== 'mode' &&
 							key !== 'maxBytes' &&
 							key !== 'ttl' &&
-							key !== 'maxLayoutEntries'
+							key !== 'maxLayoutEntries' &&
+							key !== 'routeMap'
 						) {
 							errors.push(`Unknown router.cache key: ${key}`)
 						}
@@ -268,6 +303,8 @@ export function validate(input: unknown, envUrl?: string) {
 					) {
 						errors.push('router.cache.maxLayoutEntries must be a positive integer')
 					}
+
+					validateRouteMap(input.router.cache.routeMap, errors)
 				}
 			}
 		}

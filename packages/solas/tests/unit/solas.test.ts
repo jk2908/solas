@@ -198,6 +198,38 @@ describe('Solas', () => {
 				).toThrow('router.cache.maxLayoutEntries must be a positive integer')
 			})
 
+			it('accepts route map settings', () => {
+				const filter = (route: string) => !route.startsWith('/admin')
+				const routeMap = { max: 25, filter }
+				const config = Config.validate({
+					router: {
+						cache: {
+							routeMap,
+						},
+					},
+				})
+
+				expect(config).toHaveProperty('router.cache.routeMap', routeMap)
+				expect(
+					Config.validate({ router: { cache: { routeMap: false } } }),
+				).toHaveProperty('router.cache.routeMap', false)
+			})
+
+			it('rejects invalid route map settings', () => {
+				expect(() => Config.validate({ router: { cache: { routeMap: 'yes' } } })).toThrow(
+					'router.cache.routeMap must be a boolean or an object',
+				)
+				expect(() =>
+					Config.validate({ router: { cache: { routeMap: { max: 0 } } } }),
+				).toThrow('router.cache.routeMap.max must be a positive integer')
+				expect(() =>
+					Config.validate({ router: { cache: { routeMap: { filter: 'yes' } } } }),
+				).toThrow('router.cache.routeMap.filter must be a function')
+				expect(() =>
+					Config.validate({ router: { cache: { routeMap: { unknown: true } } } }),
+				).toThrow('Unknown router.cache.routeMap key: unknown')
+			})
+
 			it('accepts a structured CSP config', () => {
 				const csp = {
 					directives: {

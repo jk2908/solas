@@ -181,7 +181,7 @@ function solas(c?: PluginConfig): PluginOption[] {
 
 		const files: [string, string][] = [
 			['config.ts', writeConfig(config)],
-			['browser-config.ts', writeBrowserConfig(config)],
+			['browser-config.ts', writeBrowserConfig(config, manifest)],
 			['manifest.ts', writeManifest(manifest)],
 			['maps.ts', writeMaps(imports, modules)],
 			[`${Config.SLUG}.d.ts`, writeTypes(manifest)],

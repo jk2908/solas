@@ -4,6 +4,7 @@ import {
 	writeBrowserConfig,
 	writeConfig,
 } from '../../../../src/internal/codegen/config.js'
+import { createManifest, createSegment } from '../../../utils.js'
 
 describe('writeBrowserConfig', () => {
 	it('only serialises client-safe fields', () => {
@@ -36,6 +37,76 @@ describe('writeBrowserConfig', () => {
 		const result = writeBrowserConfig({ router: { cache: { mode: 'prerendered' } } })
 
 		expect(result).toContain("mode: 'prerendered'")
+	})
+
+	it('includes route prefetch modes from the manifest', () => {
+		const manifest = createManifest(
+			['/about', createSegment('/about', { prerender: 'full' })],
+			['/writing/[slug]', createSegment('/writing/[slug]', { prerender: 'ppr' })],
+			['/draft', createSegment('/draft', { prerender: false })],
+		)
+
+		const result = writeBrowserConfig(
+			{ router: { cache: { mode: 'prerendered' } } },
+			manifest,
+		)
+
+		expect(result).toContain("'/about': 'full'")
+		expect(result).toContain("'/writing/[slug]': 'ppr'")
+		expect(result).toContain("'/draft': 'dynamic'")
+	})
+
+	it('omits the route map when caching is off', () => {
+		const manifest = createManifest(['/about', createSegment('/about')])
+		const result = writeBrowserConfig({ router: { cache: { mode: 'off' } } }, manifest)
+
+		expect(result).not.toContain('routes')
+	})
+
+	it('omits the route map when disabled', () => {
+		const manifest = createManifest(['/about', createSegment('/about')])
+		const result = writeBrowserConfig(
+			{ router: { cache: { routeMap: false } } },
+			manifest,
+		)
+
+		expect(result).not.toContain('routes')
+	})
+
+	it('filters routes from the route map', () => {
+		const manifest = createManifest(
+			['/about', createSegment('/about')],
+			['/admin', createSegment('/admin')],
+		)
+		const result = writeBrowserConfig(
+			{
+				router: {
+					cache: {
+						routeMap: {
+							filter: route => route !== '/admin',
+						},
+					},
+				},
+			},
+			manifest,
+		)
+
+		expect(result).toContain("'/about'")
+		expect(result).not.toContain("'/admin'")
+	})
+
+	it('omits the route map when it exceeds the limit', () => {
+		const manifest = createManifest(
+			['/about', createSegment('/about')],
+			['/writing', createSegment('/writing')],
+			['/draft', createSegment('/draft')],
+		)
+		const result = writeBrowserConfig(
+			{ router: { cache: { routeMap: { max: 2 } } } },
+			manifest,
+		)
+
+		expect(result).not.toContain('routes')
 	})
 
 	it('omits router config when cache settings are unset', () => {

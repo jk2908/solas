@@ -58,14 +58,34 @@ export type Adapter = {
 
 export type RouterCacheMode = 'all' | 'prerendered' | 'full-only' | 'off'
 
+/**
+ * Controls the generated client route-mode map.
+ */
+export type RouteMapConfig =
+	| boolean
+	| {
+			/**
+			 * Maximum number of routes included in the client route-mode map.
+			 * Larger route graphs omit the map and fall back to request-time
+			 * route detection. Defaults to 1000.
+			 */
+			max?: number
+			/**
+			 * Optional filter for routes included in the client route-mode map.
+			 * Receives the route pattern, not a concrete path.
+			 */
+			filter?: (route: string) => boolean
+	  }
+
 export type RouterConfig = {
 	cache?: {
 		/**
 		 * Selects which client payloads are kept in the client cache.
 		 *
-		 * - `all`: full payloads, PPR shells, PPR page patches, static layouts,
-		 *   and dynamic route payloads.
-		 * - `prerendered`: full payloads, PPR shells, and static layouts.
+		 * - `all`: full payloads, PPR shells, PPR page artifacts, request-time
+		 *   PPR patches, static layouts, and dynamic route payloads.
+		 * - `prerendered`: full payloads, PPR shells, PPR page artifacts, and
+		 *   static layouts.
 		 * - `full-only`: fully prerendered payloads only.
 		 * - `off`: no client payload caching or prefetching.
 		 *
@@ -84,6 +104,14 @@ export type RouterConfig = {
 		 * Maximum number of independently cached layout nodes. Defaults to 100.
 		 */
 		maxLayoutEntries?: number
+		/**
+		 * Control the generated client route-mode map.
+		 *
+		 * `true` includes the map, `false` omits it, and an object configures
+		 * filtering and the maximum number of routes. The map is always omitted
+		 * when the cache mode is `off`.
+		 */
+		routeMap?: RouteMapConfig
 	}
 }
 
@@ -119,6 +147,10 @@ export type ConfiguredPluginConfig = PluginConfig
  */
 export type BrowserConfig = {
 	router?: RouterConfig
+	/**
+	 * Build-time route modes used to skip prefetches that a cache mode cannot retain.
+	 */
+	routes?: Record<string, Route.PrerenderMode | 'dynamic'>
 }
 
 export type RuntimeConfig = PluginConfig & {

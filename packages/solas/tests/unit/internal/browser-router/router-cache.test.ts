@@ -204,6 +204,15 @@ describe('RouterCache', () => {
 		expect(cache.has('/b')).toBe(true)
 	})
 
+	it('reports prefetch eligibility for each cache mode', () => {
+		expect(new RouterCache({ mode: 'all' }).isPrefetchable('dynamic')).toBe(true)
+		expect(new RouterCache({ mode: 'prerendered' }).isPrefetchable('ppr')).toBe(true)
+		expect(new RouterCache({ mode: 'prerendered' }).isPrefetchable('dynamic')).toBe(false)
+		expect(new RouterCache({ mode: 'full-only' }).isPrefetchable('full')).toBe(true)
+		expect(new RouterCache({ mode: 'full-only' }).isPrefetchable('ppr')).toBe(false)
+		expect(new RouterCache({ mode: 'off' }).isPrefetchable('full')).toBe(false)
+	})
+
 	it('only retains full payloads in full-only mode', () => {
 		const cache = new RouterCache({ mode: 'full-only' })
 

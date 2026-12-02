@@ -97,6 +97,13 @@ export class RouterCache {
 		return this.enabled && this.#cache.has(this.#routeKey(key))
 	}
 
+	/**
+	 * Check whether the current cache mode can retain a route type.
+	 */
+	isPrefetchable(type: RouterCache.Type) {
+		return this.enabled && this.#allowsRoute(type)
+	}
+
 	get(key: string) {
 		if (!this.enabled) return
 

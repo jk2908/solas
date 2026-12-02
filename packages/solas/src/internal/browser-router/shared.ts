@@ -1,7 +1,8 @@
-import { applyBasePath, normaliseBasePath } from '../../utils/base-path.js'
+import { applyBasePath, normaliseBasePath, stripBasePath } from '../../utils/base-path.js'
 
 import type { Solas } from '../../solas.js'
 import { InvalidWildcardParamError, MissingRouteParamError } from './errors.js'
+import { createInvalidationMatcher } from './invalidation-pattern.js'
 
 const BASE_PATH = normaliseBasePath(import.meta.env.BASE_URL)
 
@@ -11,6 +12,8 @@ export type Params = Record<string, string>
 export type Query = Record<string, string | number | boolean>
 // only use route keys that actually exist in Solas.Routes
 export type Path = keyof Solas.Routes & string
+// build-time route mode advertised to the client
+export type RoutePrefetchMode = 'full' | 'ppr' | 'dynamic'
 // shared option for choosing replaceState instead of pushState
 type Replace = { replace?: boolean }
 
@@ -311,6 +314,26 @@ export function toTarget(path: string, params?: Record<string, string>, query?: 
 
 	const value = search.toString()
 	return withBase(`${pathname}${value.length > 0 ? `?${value}` : ''}${hash}`)
+}
+
+/**
+ * Resolve the build-time prefetch mode for a path.
+ */
+export function getRoutePrefetchMode(
+	path: string,
+	routes: Record<string, RoutePrefetchMode> | undefined,
+) {
+	if (!routes) return
+
+	const pathname = path.split('?')[0] ?? '/'
+	const routedPath = stripBasePath(pathname, BASE_PATH) ?? pathname
+	const exact = routes[routedPath]
+
+	if (exact) return exact
+
+	for (const [pattern, mode] of Object.entries(routes)) {
+		if (createInvalidationMatcher(pattern, 'page')(routedPath)) return mode
+	}
 }
 
 /**

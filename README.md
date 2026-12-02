@@ -10,4 +10,6 @@ In development, Solas emits a blocking `?direct` stylesheet link for client comp
 
 ## Prefetch note
 
-Automatic viewport prefetch runs after page load and an idle period. Fully prerendered routes are prefetched in full; PPR and dynamic routes currently return no prefetch payload and navigate normally. Prefetching only their shell is a possible future change.
+Prefetching is opt-in through `Link` or `router.prefetch()`. `prerendered` mode prefetches full routes, PPR shells, and PPR page artifacts; `all` mode also prefetches PPR patches and dynamic payloads. Prefetches that the selected mode cannot retain are skipped.
+
+`router.cache.routeMap` controls the generated route-mode map (`true`, `false`, or `{ max, filter }`). It is omitted when caching is off and defaults to a maximum of 1000 routes.

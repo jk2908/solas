@@ -922,6 +922,13 @@ export function BrowserRouterProvider({
 			// avoid duplicate requests for cached or in-flight entries
 			if (routerCache.has(key)) return
 
+			// skip routes the current cache mode cannot retain
+			if (config.routes) {
+				const mode = BrowserRouter.getRoutePrefetchMode(key, config.routes)
+
+				if (!mode || !routerCache.isPrefetchable(mode)) return
+			}
+
 			// prefetches use the normal decode path but are never committed by this call
 			const response = performNavigationFetch(key, {
 				headers: { [`x-${Config.SLUG}-prefetch`]: '1' },
@@ -944,7 +951,7 @@ export function BrowserRouterProvider({
 
 			routerCache.set(key, response)
 		},
-		[loadPageArtifact, prefetchSegmentPatch, routerCache],
+		[config.routes, loadPageArtifact, prefetchSegmentPatch, routerCache],
 	)
 
 	/**
