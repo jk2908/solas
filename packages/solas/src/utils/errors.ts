@@ -22,6 +22,7 @@ export const ErrorCode = {
 	ArtifactNameInvalid: 'SOLAS_ARTIFACT_NAME_INVALID',
 	StaticPathInvalid: 'SOLAS_STATIC_PATH_INVALID',
 	RscPayloadMissing: 'SOLAS_RSC_PAYLOAD_MISSING',
+	ResponseSerialisationFailed: 'SOLAS_RESPONSE_SERIALISATION_FAILED',
 	ContextMissing: 'SOLAS_CONTEXT_MISSING',
 	RevalidateOutsideAction: 'SOLAS_REVALIDATE_OUTSIDE_ACTION',
 	BuildFailed: 'SOLAS_BUILD_FAILED',

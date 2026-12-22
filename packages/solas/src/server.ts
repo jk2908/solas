@@ -9,4 +9,5 @@ export type {
 	HttpRouterErrorCode,
 } from './internal/http-router/errors.js'
 
+export { fail, ok } from './internal/server/response.js'
 export { revalidatePath } from './internal/server/revalidate.js'
