@@ -15,12 +15,12 @@ export default defineConfig(({ mode }) => {
 					? {
 							csp: {
 								directives: {
-									'default-src': ['self'],
-									'script-src': ['self', 'strict-dynamic'],
-									'style-src': ['self'],
-									'img-src': ['self', 'data:'],
-									'object-src': ['none'],
-									'base-uri': ['self'],
+									'default-src': ["'self'"],
+									'script-src': ["'self'", "'strict-dynamic'"],
+									'style-src': ["'self'"],
+									'img-src': ["'self'", 'data:'],
+									'object-src': ["'none'"],
+									'base-uri': ["'self'"],
 								},
 							},
 						}
