@@ -677,7 +677,7 @@ Only add origins you completely trust.
 
 ### `headers`
 
-Use `headers` to add response headers to every response Solas serves: documents, RSC payloads, endpoints, and static assets. This is where security headers belong.
+Use `headers` to add response headers to every response Solas serves: documents, RSC payloads, endpoints, and static assets. Configured headers override the default security headers.
 
 ```ts
 solas({
@@ -691,6 +691,46 @@ solas({
 ```
 
 Pass a function to vary the headers per request. The function can be async. Configured headers win over any header Solas sets, except that a `Content-Security-Policy` on the request takes precedence over a configured one. See [Security > CSP](#csp) for the nonce pattern.
+
+### `security`
+
+On server runtimes, security defaults are enabled in production and development. They add common security response headers, limit request bodies to 1 MiB, and time out requests after 30 seconds. HSTS is added only for HTTPS production responses.
+
+```ts
+solas({
+	security: {
+		headers: false,
+		bodyLimitBytes: 256 * 1024,
+		requestTimeoutMs: 10_000,
+	},
+})
+```
+
+Set `bodyLimitBytes` or `requestTimeoutMs` to `Number.POSITIVE_INFINITY` to disable that limit. Set `headers` to `false` to turn off the default security headers. Top-level `headers` and `csp` configuration still apply separately.
+
+By default, Solas also removes any `Server` response header it receives. A host or CDN may add its own header later.
+
+To disable all framework security defaults in one go, import `UNSAFE_DEFAULTS` from `@jk2908/solas/security`:
+
+```ts
+import { UNSAFE_DEFAULTS } from '@jk2908/solas/security'
+
+solas({
+	security: UNSAFE_DEFAULTS,
+})
+```
+
+### `onEndpointError`
+
+Use `onEndpointError` to observe or replace endpoint failures. It receives the thrown error and request. Return a `Response` to replace the default JSON response; return `undefined` to use the default.
+
+```ts
+solas({
+	onEndpointError(error, req) {
+		console.error(req.method, req.url, error)
+	},
+})
+```
 
 ### `sitemap`
 
@@ -1020,6 +1060,38 @@ If you run Vite through Bun, use the Bun-backed commands instead:
 
 ## Security
 
+### API endpoints
+
+`+endpoint` handlers receive a `Request` and return a `Response`. Thrown errors from endpoint handlers return JSON as `{ error: { status, message } }` instead of rendering a page, and do not expose internal error details. Redirects thrown by `redirect()` return HTTP redirects.
+
+Use `onEndpointError` to observe or replace these error responses.
+
+A known path with the wrong method returns `405` with an `Allow` header. An `OPTIONS` request to a known path returns `204` with the same `Allow` header unless the app defines an `OPTIONS` handler.
+
+Endpoint bodies and requests use the `security` defaults unless disabled.
+
+Use `ok` to build a response with an inferred content type:
+
+```ts
+import { ok } from '@jk2908/solas/server'
+
+export function GET() {
+	return ok({ posts: [] })
+}
+```
+
+`ok` returns `text/plain` for strings, JSON for objects, arrays, numbers, and booleans, and `204` for `null` or `undefined`. An explicit `content-type` in `init.headers` wins. Statuses are fixed at `200`, or `204` for `null` and `undefined`; use `Response` for custom statuses. Serialisation failures throw a Solas error with code `SOLAS_RESPONSE_SERIALISATION_FAILED`.
+
+Use `fail(status, message)` to return a JSON error response:
+
+```ts
+import { fail } from '@jk2908/solas/server'
+
+export function POST() {
+	return fail(400, 'Invalid request')
+}
+```
+
 ### CSP
 
 Generate a policy from `csp.directives`:
@@ -1028,18 +1100,18 @@ Generate a policy from `csp.directives`:
 solas({
 	csp: {
 		directives: {
-			'default-src': ['self'],
-			'script-src': ['self'],
-			'style-src': ['self'],
-			'img-src': ['self', 'data:'],
-			'object-src': ['none'],
-			'base-uri': ['self'],
+			'default-src': ["'self'"],
+			'script-src': ["'self'"],
+			'style-src': ["'self'"],
+			'img-src': ["'self'", 'data:'],
+			'object-src': ["'none'"],
+			'base-uri': ["'self'"],
 		},
 	},
 })
 ```
 
-Keywords such as `self` and `none` may omit their surrounding quotes. Solas adds the policy to HTML responses:
+Keywords use CSP's single quotes, for example `"'self'"`, while scheme sources such as `data:` stay unquoted. Solas also accepts bare keywords such as `self` and `none`. Solas adds the policy to HTML responses:
 
 - dynamic routes receive a per-request nonce
 - full prerenders receive build-time hashes
