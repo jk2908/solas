@@ -103,10 +103,12 @@ const CONFIG_KEYS = new Set([
 	'headers',
 	'logger',
 	'metadata',
+	'onEndpointError',
 	'preloadClientChunks',
 	'precompress',
 	'prerender',
 	'router',
+	'security',
 	'sitemap',
 	'trustedOrigins',
 	'trailingSlash',
@@ -180,6 +182,38 @@ function validateRouteMap(value: unknown, errors: string[]) {
 	const filter = value.filter
 	if (filter !== undefined && typeof filter !== 'function') {
 		errors.push('router.cache.routeMap.filter must be a function')
+	}
+}
+
+/**
+ * Validate the security configuration.
+ */
+function validateSecurity(value: unknown, errors: string[]) {
+	if (!isRecord(value)) {
+		errors.push('security must be an object')
+		return
+	}
+
+	for (const key of Object.keys(value)) {
+		if (key !== 'headers' && key !== 'bodyLimitBytes' && key !== 'requestTimeoutMs') {
+			errors.push(`Unknown security key: ${key}`)
+		}
+	}
+
+	const headers = value.headers
+	if (headers !== undefined && typeof headers !== 'boolean') {
+		errors.push('security.headers must be a boolean')
+	}
+
+	for (const key of ['bodyLimitBytes', 'requestTimeoutMs'] as const) {
+		const number = value[key]
+		if (
+			number !== undefined &&
+			number !== Number.POSITIVE_INFINITY &&
+			(typeof number !== 'number' || !Number.isInteger(number) || number <= 0)
+		) {
+			errors.push(`security.${key} must be a positive integer or Infinity`)
+		}
 	}
 }
 
@@ -314,6 +348,18 @@ export function validate(input: unknown, envUrl?: string) {
 		if (typeof input.headers !== 'function' && !isRecord(input.headers)) {
 			errors.push('headers must be an object or a function that returns one')
 		}
+	}
+
+	if ('security' in input && input.security !== undefined) {
+		validateSecurity(input.security, errors)
+	}
+
+	if (
+		'onEndpointError' in input &&
+		input.onEndpointError !== undefined &&
+		typeof input.onEndpointError !== 'function'
+	) {
+		errors.push('onEndpointError must be a function')
 	}
 
 	if ('csp' in input && input.csp !== undefined) {

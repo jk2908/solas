@@ -25,8 +25,9 @@ export type HeadersInput =
 	| ((req: Request) => HeaderEntries | Promise<HeaderEntries>)
 
 /**
- * CSP directives. Keywords such as `self` and `none` may be written without
- * their surrounding quotes.
+ * CSP directives. Keywords use CSP's single quotes inside the string, for
+ * example `"'self'"`. Scheme sources such as `data:` stay unquoted. Bare
+ * keywords such as `self` and `none` are also accepted.
  */
 export type CspDirectives = Record<string, readonly string[]>
 
@@ -55,6 +56,34 @@ export type Adapter = {
 		config: ResolvedConfig,
 	) => PrerenderImport | undefined | Promise<PrerenderImport | undefined>
 }
+
+/**
+ * Framework security defaults and overrides.
+ */
+export type SecurityConfig = {
+	/**
+	 * Apply default security response headers. Defaults to true.
+	 */
+	headers?: boolean
+	/**
+	 * Maximum request body size in bytes. Defaults to 1 MiB; set to
+	 * `Number.POSITIVE_INFINITY` to disable the limit.
+	 */
+	bodyLimitBytes?: number
+	/**
+	 * Request timeout in milliseconds. Defaults to 30 seconds; set to
+	 * `Number.POSITIVE_INFINITY` to disable the timeout.
+	 */
+	requestTimeoutMs?: number
+}
+
+/**
+ * Handles or observes an endpoint failure.
+ */
+export type EndpointErrorHandler = (
+	error: unknown,
+	request: Request,
+) => Response | void | Promise<Response | void>
 
 export type RouterCacheMode = 'all' | 'prerendered' | 'full-only' | 'off'
 
@@ -124,6 +153,8 @@ type PluginConfigBase = {
 	trustedOrigins?: readonly string[]
 	headers?: HeadersInput
 	csp?: CspConfig
+	security?: SecurityConfig
+	onEndpointError?: EndpointErrorHandler
 	adapter?: Adapter
 	router?: RouterConfig
 	readonly logger?: {

@@ -10,6 +10,7 @@ vi.mock('@vitejs/plugin-rsc/rsc', () => ({
 
 import { createHttpRouter } from '../../../../src/internal/http-router/create-http-router.js'
 import { HttpRouter } from '../../../../src/internal/http-router/router.js'
+import { HttpException } from '../../../../src/internal/navigation/http-exception.js'
 
 const rsc = () => new Response('rsc')
 
@@ -176,5 +177,144 @@ describe('createHttpRouter', () => {
 
 		expect(await res.text()).toBe('rsc')
 		expect(servePrerender).toHaveBeenCalledOnce()
+	})
+
+	it('returns a JSON response for endpoint errors', async () => {
+		const render = vi.fn(() => new Response('rsc'))
+		const endpoint = async () => {
+			throw new HttpException(404, 'Missing')
+		}
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint } }
+
+		const router = createHttpRouter({}, manifest, importMap, render)
+		const res = await router.fetch(new Request('https://example.com/api/data'))
+
+		expect(res.status).toBe(404)
+		expect(res.headers.get('content-type')).toContain('application/json')
+		expect(await res.json()).toEqual({ error: { status: 404, message: 'Missing' } })
+		expect(render).not.toHaveBeenCalled()
+	})
+
+	it('does not expose unexpected endpoint error details', async () => {
+		const endpoint = async () => {
+			throw new Error('database password leaked')
+		}
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint } }
+
+		const router = createHttpRouter({}, manifest, importMap, rsc)
+		const res = await router.fetch(new Request('https://example.com/api/data'))
+
+		expect(res.status).toBe(500)
+		expect(await res.json()).toEqual({
+			error: { status: 500, message: 'Internal Server Error' },
+		})
+	})
+
+	it('uses onEndpointError for custom endpoint error responses', async () => {
+		const endpoint = () => {
+			throw new Error('failed')
+		}
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint } }
+
+		const router = createHttpRouter(
+			{
+				onEndpointError: (_error, req) =>
+					new Response(`failed: ${new URL(req.url).pathname}`, { status: 418 }),
+			},
+			manifest,
+			importMap,
+			rsc,
+		)
+		const res = await router.fetch(new Request('https://example.com/api/data'))
+
+		expect(res.status).toBe(418)
+		expect(await res.text()).toBe('failed: /api/data')
+	})
+
+	it('awaits onEndpointError promises', async () => {
+		const endpoint = () => {
+			throw new Error('failed')
+		}
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint } }
+
+		const router = createHttpRouter(
+			{
+				onEndpointError: async () => {
+					await Promise.resolve()
+					return new Response('async error', { status: 418 })
+				},
+			},
+			manifest,
+			importMap,
+			rsc,
+		)
+		const res = await router.fetch(new Request('https://example.com/api/data'))
+
+		expect(res.status).toBe(418)
+		expect(await res.text()).toBe('async error')
+	})
+
+	it('handles endpoint middleware errors as JSON', async () => {
+		const middleware: HttpRouter.Middleware = () => {
+			throw new HttpException(403, 'Forbidden')
+		}
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = {
+			api: { endpoint: () => new Response('ok'), middlewares: [middleware] },
+		}
+
+		const router = createHttpRouter({}, manifest, importMap, rsc)
+		const res = await router.fetch(new Request('https://example.com/api/data'))
+
+		expect(res.status).toBe(403)
+		expect(await res.json()).toEqual({ error: { status: 403, message: 'Forbidden' } })
+	})
+
+	it('returns 405 with Allow for a wrong endpoint method', async () => {
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint: () => new Response('ok') } }
+
+		const router = createHttpRouter({}, manifest, importMap, rsc)
+		const res = await router.fetch(
+			new Request('https://example.com/api/data', { method: 'POST' }),
+		)
+
+		expect(res.status).toBe(405)
+		expect(res.headers.get('allow')).toBe('GET, HEAD, OPTIONS')
+	})
+
+	it('answers OPTIONS with 204 and Allow', async () => {
+		const manifest: any = { '/api/data': [endpointEntry('/api/data', 'api')] }
+		const importMap: any = { api: { endpoint: () => new Response('ok') } }
+
+		const router = createHttpRouter({}, manifest, importMap, rsc)
+		const res = await router.fetch(
+			new Request('https://example.com/api/data', { method: 'OPTIONS' }),
+		)
+
+		expect(res.status).toBe(204)
+		expect(res.headers.get('allow')).toBe('GET, HEAD, OPTIONS')
+	})
+
+	it('does not parse multipart action bodies for endpoints', async () => {
+		const form = new FormData()
+		form.set('$ACTION_KEY', 'ignored')
+
+		const manifest: any = {
+			'/api/upload': [{ ...endpointEntry('/api/upload', 'upload'), method: 'post' }],
+		}
+		const importMap: any = { upload: { endpoint: () => new Response('uploaded') } }
+
+		const router = createHttpRouter({}, manifest, importMap, rsc)
+		const res = await router.fetch(
+			new Request('https://example.com/api/upload', { method: 'POST', body: form }),
+		)
+
+		expect(res.status).toBe(200)
+		expect(await res.text()).toBe('uploaded')
 	})
 })

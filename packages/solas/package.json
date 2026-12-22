@@ -61,6 +61,10 @@
 			"types": "./dist/server.d.ts",
 			"import": "./dist/server.js"
 		},
+		"./security": {
+			"types": "./dist/security.d.ts",
+			"import": "./dist/security.js"
+		},
 		"./utils/logger": {
 			"types": "./dist/utils/logger.d.ts",
 			"import": "./dist/utils/logger.js"

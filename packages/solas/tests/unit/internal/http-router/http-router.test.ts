@@ -459,7 +459,7 @@ describe('HttpRouter', () => {
 			expect(await res.text()).toBe('hello')
 		})
 
-		it('throws on double next() call', async () => {
+		it('returns 500 on double next() call', async () => {
 			const router = createRouter().add(
 				'/test',
 				'GET',
@@ -473,15 +473,14 @@ describe('HttpRouter', () => {
 				],
 			)
 
-			await expect(router.fetch(http('/test'))).rejects.toThrow(
-				'next() was called more than once',
-			)
+			const res = await router.fetch(http('/test'))
+			expect(res.status).toBe(500)
 		})
 	})
 
 	describe('error handling', () => {
 		it('custom error handler catches routing failures', async () => {
-			const router = createRouter().error(() => new Response('caught', { status: 418 }))
+			const router = createRouter().onError(() => new Response('caught', { status: 418 }))
 
 			const res = await router.fetch(http('/nonexistent'))
 			expect(res.status).toBe(418)
@@ -492,7 +491,7 @@ describe('HttpRouter', () => {
 				.add('/boom', 'GET', () => {
 					throw new Error('kaboom')
 				})
-				.error(err => new Response(err.message, { status: 500 }))
+				.onError(err => new Response(err.message, { status: 500 }))
 
 			const res = await router.fetch(http('/boom'))
 			expect(res.status).toBe(500)
@@ -524,7 +523,7 @@ describe('HttpRouter', () => {
 		})
 
 		it('attaches error metadata for unmatched routes', async () => {
-			const router = createRouter().error((_err, req) => {
+			const router = createRouter().onError((_err, req) => {
 				const meta = req.__SOLAS__
 				expect(meta.match).toBeNull()
 				expect(meta.error).toBeTruthy()

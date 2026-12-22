@@ -12,6 +12,7 @@ import type { Solas } from '../../solas.js'
 import * as Config from '../../config.js'
 import { isRedirect, toRedirect, toRedirectLike } from '../navigation/redirect.js'
 import { CsrfConfig, enforce } from './csrf.js'
+import { isPayloadTooLarge } from './security.js'
 
 /**
  * Check if a request is an action request and reuse parsed FormData
@@ -39,7 +40,8 @@ export async function maybeAction(request: Request) {
 				return { action: true, formData }
 			}
 		}
-	} catch {
+	} catch (err) {
+		if (isPayloadTooLarge(err)) throw err
 		return { action: false, formData: null }
 	}
 

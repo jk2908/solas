@@ -18,7 +18,8 @@ import * as Config from '../../../../src/config.js'
 import { createHandler } from '../../../../src/internal/env/rsc.js'
 import { HttpException } from '../../../../src/internal/navigation/http-exception.js'
 import { Redirect } from '../../../../src/internal/navigation/redirect.js'
-import { createSegment } from '../../../utils.js'
+import { UNSAFE_DEFAULTS } from '../../../../src/internal/server/security.js'
+import { createEndpoint, createSegment } from '../../../utils.js'
 
 const config = {
 	precompress: false,
@@ -323,5 +324,163 @@ describe('createHandler', () => {
 		expect(response.status).toBe(404)
 		expect(response.headers.get(`x-${Config.SLUG}-route-type`)).toBe('dynamic')
 		expect(await response.text()).not.toBe('static-full')
+	})
+
+	it('adds default security headers to responses', async () => {
+		const handler = createHandler(
+			config,
+			{ '/about': createSegment('/about') },
+			{ 'p_/about': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+		expect(response.headers.get('x-frame-options')).toBe('DENY')
+		expect(response.headers.get('referrer-policy')).toBe(
+			'strict-origin-when-cross-origin',
+		)
+		expect(response.headers.get('cross-origin-opener-policy')).toBe('same-origin')
+		expect(response.headers.get('cross-origin-resource-policy')).toBe('same-origin')
+	})
+
+	it('lets configured headers override security defaults', async () => {
+		const handler = createHandler(
+			{
+				...config,
+				headers: { 'x-frame-options': 'SAMEORIGIN' },
+			},
+			{ '/about': createSegment('/about') },
+			{ 'p_/about': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+		expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+	})
+
+	it('allows security defaults to be disabled', async () => {
+		const handler = createHandler(
+			{ ...config, security: UNSAFE_DEFAULTS },
+			{ '/about': createSegment('/about') },
+			{ 'p_/about': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(response.headers.get('x-content-type-options')).toBeNull()
+		expect(response.headers.get('x-frame-options')).toBeNull()
+	})
+
+	it('rejects request bodies above the configured limit', async () => {
+		const handler = createHandler(
+			{
+				...config,
+				security: { bodyLimitBytes: 5, requestTimeoutMs: Number.POSITIVE_INFINITY },
+			},
+			{ '/api/upload': createEndpoint('/api/upload', { method: 'post' }) },
+			{
+				'e_/api/upload': {
+					endpoint: () => new Response('ok'),
+				},
+			},
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/api/upload', {
+				method: 'POST',
+				headers: { 'content-length': '6' },
+				body: '123456',
+			}),
+		)
+
+		expect(response.status).toBe(413)
+		expect(await response.json()).toEqual({
+			error: { status: 413, message: 'Payload too large' },
+		})
+	})
+
+	it('rejects streamed request bodies above the configured limit', async () => {
+		const handler = createHandler(
+			{
+				...config,
+				security: { bodyLimitBytes: 5, requestTimeoutMs: Number.POSITIVE_INFINITY },
+			},
+			{ '/api/upload': createEndpoint('/api/upload', { method: 'post' }) },
+			{
+				'e_/api/upload': {
+					endpoint: async req => {
+						await req.text()
+						return new Response('ok')
+					},
+				},
+			},
+		)
+
+		const response = await handler.fetch(
+			new Request('http://localhost/api/upload', {
+				method: 'POST',
+				body: '123456',
+			}),
+		)
+
+		expect(response.status).toBe(413)
+	})
+
+	it('times out slow endpoint requests', async () => {
+		const handler = createHandler(
+			{
+				...config,
+				security: { bodyLimitBytes: Number.POSITIVE_INFINITY, requestTimeoutMs: 10 },
+			},
+			{ '/api/slow': createEndpoint('/api/slow') },
+			{
+				'e_/api/slow': {
+					endpoint: async () => {
+						await new Promise(resolve => setTimeout(resolve, 50))
+						return new Response('ok')
+					},
+				},
+			},
+		)
+
+		const response = await handler.fetch(new Request('http://localhost/api/slow'))
+
+		expect(response.status).toBe(504)
+		expect(await response.json()).toEqual({
+			error: { status: 504, message: 'Request timeout' },
+		})
+	})
+
+	it('adds HSTS on HTTPS production responses', async () => {
+		vi.stubEnv('DEV', false)
+		const handler = createHandler(
+			config,
+			{ '/about': createSegment('/about') },
+			{ 'p_/about': { middlewares: [] } },
+		)
+
+		const response = await handler.fetch(
+			new Request('https://localhost/about', {
+				headers: { accept: 'text/x-component' },
+			}),
+		)
+
+		expect(response.headers.get('strict-transport-security')).toBe(
+			'max-age=15552000; includeSubDomains',
+		)
 	})
 })

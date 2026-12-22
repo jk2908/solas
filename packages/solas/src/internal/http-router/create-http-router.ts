@@ -8,6 +8,10 @@ import type {
 	PluginConfig,
 	Segment,
 } from '../../types.js'
+import * as Config from '../../config.js'
+import { handleEndpointError } from '../server/endpoint-error.js'
+import { fail } from '../server/response.js'
+import { isPayloadTooLarge } from '../server/security.js'
 import {
 	InvalidRouteGroupError,
 	MissingEndpointHandlerError,
@@ -71,11 +75,25 @@ function mergeMiddlewares(
 	return merged
 }
 
+function isEndpointRequest(req: Solas.Request) {
+	const route = req[Config.REQUEST_META_KEY]?.match?.route
+
+	if (!route) return false
+	if (route.kind === 'endpoint') return true
+	if (route.kind !== 'page-endpoint') return false
+
+	const accept = req.headers.get('accept') ?? ''
+	return !isRscRequest(req) && !accept.includes('text/html')
+}
+
 /**
  * Create the HTTP router from the generated manifest and import map.
  */
 export function createHttpRouter(
-	config: Pick<PluginConfig, 'trailingSlash' | 'trustedOrigins' | 'url'>,
+	config: Pick<
+		PluginConfig,
+		'trailingSlash' | 'trustedOrigins' | 'url' | 'onEndpointError'
+	>,
 	manifest: Manifest,
 	importMap: ImportMap,
 	rsc: (req: Solas.Request) => Response | Promise<Response>,
@@ -99,6 +117,7 @@ export function createHttpRouter(
 					async req => (await serveFullPrerender?.(req)) ?? rsc(req),
 					group.__params,
 					resolveMiddlewares(group, importMap),
+					'page',
 				)
 
 				continue
@@ -118,6 +137,7 @@ export function createHttpRouter(
 					callEndpoint(endpoint as (req?: Request) => Response | Promise<Response>, req),
 				group.__params,
 				resolveMiddlewares(group, importMap),
+				'endpoint',
 			)
 
 			continue
@@ -161,10 +181,19 @@ export function createHttpRouter(
 			},
 			page.__params,
 			middlewares,
+			'page-endpoint',
 		)
 	}
 
-	// the router already stores the thrown error on the request metadata before
-	// invoking the error hook, so the RSC pipeline can read it back from req
-	return router.error((_err, req) => rsc(req))
+	return router.onError((err, req) => {
+		if (isPayloadTooLarge(err)) return fail(413, 'Payload too large')
+
+		if (isEndpointRequest(req)) {
+			return handleEndpointError(err, req, config.onEndpointError)
+		}
+
+		// the router stores the thrown error on the request metadata before
+		// invoking the error hook, so the RSC pipeline can read it back from req
+		return rsc(req)
+	})
 }

@@ -18,6 +18,7 @@ import {
 } from './utils.js'
 
 const BASE_PATH = normaliseBasePath(import.meta.env.BASE_URL)
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
 /**
  * Copy Solas request metadata onto a request a middleware passes to `next()`.
@@ -52,9 +53,12 @@ export namespace HttpRouter {
 		value: string
 	}
 
+	export type RouteKind = 'page' | 'endpoint' | 'page-endpoint'
+
 	export type Route = {
 		path: string
 		method: string
+		kind?: RouteKind
 		handler?: Handler
 		middleware: Middleware[]
 		tokens: Token[]
@@ -124,9 +128,9 @@ export class HttpRouter {
 	}
 
 	/**
-	 * Register an error handler for routing failures.
+	 * Register the handler for unmatched routes and thrown handler or middleware errors.
 	 */
-	error(handler: HttpRouter.ErrorHandler) {
+	onError(handler: HttpRouter.ErrorHandler) {
 		this.#onError = handler
 		return this
 	}
@@ -140,6 +144,7 @@ export class HttpRouter {
 		handler: HttpRouter.Handler,
 		params?: string[],
 		middleware: HttpRouter.Middleware[] = [],
+		kind?: HttpRouter.RouteKind,
 	) {
 		// normalise static routes up front so trailingSlash matching
 		// uses the same pathname shape
@@ -178,6 +183,7 @@ export class HttpRouter {
 		const route: HttpRouter.Route = {
 			path: routePath,
 			method: method.toUpperCase(),
+			kind,
 			handler,
 			middleware: [...middleware],
 			tokens,
@@ -281,6 +287,40 @@ export class HttpRouter {
 	}
 
 	/**
+	 * Return the methods registered for a path.
+	 */
+	#allowedMethods(path: string) {
+		const methods = new Set<string>()
+
+		for (const candidate of HttpRouter.#candidates(path)) {
+			for (const method of METHODS) {
+				const route = this.#routes.static.get(`${method}:${candidate}`)
+				if (route) methods.add(route.method)
+			}
+		}
+
+		const segments = HttpRouter.#split(path)
+		const routeLists = [
+			this.#routes.dynamic.byLength.get(segments.length),
+			this.#routes.wildcard.byPrefix.get(segments[0] ?? ''),
+			this.#routes.wildcard.fallback,
+		]
+
+		for (const routes of routeLists) {
+			if (!routes) continue
+
+			for (const route of routes) {
+				if (HttpRouter.#fit(route, segments)) methods.add(route.method)
+			}
+		}
+
+		if (methods.has('GET')) methods.add('HEAD')
+		if (methods.size > 0) methods.add('OPTIONS')
+
+		return [...methods]
+	}
+
+	/**
 	 * Handle an incoming request.
 	 */
 	async fetch(req: Request, resolvedPath?: string | null) {
@@ -320,15 +360,38 @@ export class HttpRouter {
 
 		try {
 			const method = req.method.toUpperCase() as HttpMethod
+			const candidate = path == null ? null : this.#match(path, method)
 
-			const { action: isAction, formData: parsedFormData } = await maybeAction(req)
-			action = isAction
+			// endpoint routes never carry React actions, so do not buffer and
+			// inspect multipart uploads before matching them
+			const actionResult =
+				candidate?.route.kind === 'endpoint'
+					? { action: false, formData: null }
+					: await maybeAction(req)
+			action = actionResult.action
+			const parsedFormData = actionResult.formData
 
 			// action requests stay on the same path, but we match them like GET so
 			// the normal page tree can rerender around the action result
-			match = path == null ? null : this.#match(path, action ? 'GET' : method)
+			match = action ? (path == null ? null : this.#match(path, 'GET')) : candidate
 
 			if (!match) {
+				const allowed = path == null ? [] : this.#allowedMethods(path)
+
+				if (method === 'OPTIONS' && allowed.length > 0) {
+					return new Response(null, {
+						status: 204,
+						headers: { Allow: allowed.join(', ') },
+					})
+				}
+
+				if (allowed.length > 0) {
+					return new Response('Method not allowed', {
+						status: 405,
+						headers: { Allow: allowed.join(', ') },
+					})
+				}
+
 				const error = new HttpException(404, 'Not found')
 
 				// unmatched requests still go through the same error hook shape as matched ones
@@ -354,12 +417,14 @@ export class HttpRouter {
 			// keep global middleware outside route middleware and preserve registration order
 			const stack = [...this.#middleware.global, ...matched.route.middleware]
 
-			return this.#run(
+			const result = this.#run(
 				stack,
 				request,
 				request =>
 					matched.route.handler?.(request) ?? new Response('Not found', { status: 404 }),
 			)
+
+			return await result
 		} catch (err) {
 			// turn unknown throws into Error objects so the error hook sees one shape
 			const error = err instanceof Error ? err : new Error(String(err), { cause: err })

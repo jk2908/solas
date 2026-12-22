@@ -230,6 +230,39 @@ describe('Solas', () => {
 				).toThrow('Unknown router.cache.routeMap key: unknown')
 			})
 
+			it('accepts security options and onEndpointError', () => {
+				const onEndpointError = () => new Response('error')
+				const config = Config.validate({
+					security: {
+						headers: false,
+						bodyLimitBytes: 1024,
+						requestTimeoutMs: Number.POSITIVE_INFINITY,
+					},
+					onEndpointError,
+				})
+
+				expect(config).toHaveProperty('security.bodyLimitBytes', 1024)
+				expect(config).toHaveProperty('onEndpointError', onEndpointError)
+			})
+
+			it('rejects invalid security options', () => {
+				expect(() => Config.validate({ security: { headers: 'yes' } })).toThrow(
+					'security.headers must be a boolean',
+				)
+				expect(() => Config.validate({ security: { bodyLimitBytes: -1 } })).toThrow(
+					'security.bodyLimitBytes must be a positive integer or Infinity',
+				)
+				expect(() => Config.validate({ security: { requestTimeoutMs: 1.5 } })).toThrow(
+					'security.requestTimeoutMs must be a positive integer or Infinity',
+				)
+				expect(() => Config.validate({ security: { unknown: true } })).toThrow(
+					'Unknown security key: unknown',
+				)
+				expect(() => Config.validate({ onEndpointError: 'yes' })).toThrow(
+					'onEndpointError must be a function',
+				)
+			})
+
 			it('accepts a structured CSP config', () => {
 				const csp = {
 					directives: {

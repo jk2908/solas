@@ -7,6 +7,7 @@ import { hash } from '../../utils/hash.js'
 import { createLogger } from '../../utils/logger.js'
 import { LruCache } from '../../utils/lru.js'
 import { normalisePath, trimTrailingSlash } from '../../utils/path.js'
+import { Scheduler } from '../../utils/scheduler.js'
 
 import type { Solas } from '../../solas.js'
 import type { ImportMap, Manifest, Route, RuntimeConfig } from '../../types.js'
@@ -40,7 +41,14 @@ import { Resolver } from '../resolver.js'
 import { processActionRequest } from '../server/actions.js'
 import { takeFirst } from '../server/csrf.js'
 import { createHeaderResolver } from '../server/headers.js'
+import { fail } from '../server/response.js'
 import { getRevalidatedPaths, withRevalidations } from '../server/revalidate.js'
+import {
+	applyRequestGuards,
+	applySecurityHeaders,
+	isPayloadTooLarge,
+	withSecurityDefaults,
+} from '../server/security.js'
 import DefaultErr from '../ui/defaults/error.js'
 import { stagePprPatchStream } from './ppr-stage.js'
 import { RequestContext, type RequestContextValue } from './request-context.js'
@@ -679,6 +687,8 @@ export function createHandler(
 	const SOLAS_ASSETS_URL_ROOT = `/${Config.ASSETS_DIR}`
 
 	const prerenderPathMode = config.trailingSlash === 'always' ? 'always' : 'never'
+	const security = withSecurityDefaults(config.security)
+	const scheduler = new Scheduler()
 
 	const resolveHeaders = createHeaderResolver(config.headers)
 	const responseNonce = new WeakMap<Request, string>()
@@ -1343,7 +1353,7 @@ export function createHandler(
 	 */
 	async function withHeaders(res: Response, req: Request) {
 		const headers = new Headers(res.headers)
-		let changed = false
+		let changed = security.headers ? applySecurityHeaders(headers, req) : false
 
 		if (config.headers) {
 			const entries = await resolveHeaders(req)
@@ -1452,7 +1462,103 @@ export function createHandler(
 	// vite-plugin-rsc entrypoint
 	return {
 		async fetch(req: Request) {
-			return withHeaders(await dispatch(req), req)
+			// build-time prerenders should not be cut off by the request timeout
+			const isPrerender = req.headers.get(`x-${Config.SLUG}-prerender`) === '1'
+			const configuredTimeout = security.requestTimeoutMs
+
+			// the timeout only applies to normal requests with a finite positive
+			// configured value
+			const timeoutEnabled =
+				!isPrerender && Number.isFinite(configuredTimeout) && configuredTimeout > 0
+			const timeoutMs = timeoutEnabled ? configuredTimeout : 0
+
+			// the controller carries the timeout signal into the dispatched request
+			const controller = timeoutMs > 0 ? new AbortController() : undefined
+
+			// the scheduler returns a cancel function, keep it so cleanup can stop
+			// the pending timeout once the request settles
+			let cancelTimeout: (() => void) | undefined
+
+			// forward a client disconnect into the same signal so handler work stops
+			// for either reason
+			const onAbort = controller ? () => controller.abort(req.signal.reason) : undefined
+
+			if (controller && onAbort) {
+				if (req.signal.aborted) {
+					controller.abort(req.signal.reason)
+				} else {
+					req.signal.addEventListener('abort', onAbort, { once: true })
+				}
+			}
+
+			function cleanup() {
+				cancelTimeout?.()
+
+				if (onAbort) {
+					req.signal.removeEventListener('abort', onAbort)
+				}
+			}
+
+			// apply the body limit and timeout signal before dispatch
+			let request: Request
+
+			try {
+				request = applyRequestGuards(req, {
+					bodyLimitBytes: security.bodyLimitBytes,
+					signal: controller?.signal,
+				})
+			} catch (err) {
+				cleanup()
+
+				if (isPayloadTooLarge(err)) {
+					return withHeaders(fail(413, 'Payload too large'), req)
+				}
+
+				throw err
+			}
+
+			// dispatch starts the request work and returns its promise
+			const work = dispatch(request)
+
+			try {
+				if (!controller) return withHeaders(await work, req)
+
+				// create the fallback response only if a timeout or abort actually
+				// needs it
+				let timeoutResponse: Response | undefined
+
+				const getTimeoutResponse = () => {
+					timeoutResponse ??= fail(504, 'Request timeout')
+					return timeoutResponse
+				}
+
+				// resolve this promise from the scheduler when the deadline passes
+				const timeout = new Promise<Response>(resolve => {
+					cancelTimeout = scheduler.schedule(timeoutMs, () => {
+						// abort first so cooperative handler work sees the cancellation
+						controller.abort()
+
+						// then settle the race with the timeout response
+						resolve(getTimeoutResponse())
+					})
+				})
+
+				// aborting the signal can make the handler reject; map an aborted
+				// signal to the timeout response and let real errors propagate
+				const guardedWork = work.catch(err => {
+					if (controller.signal.aborted) return getTimeoutResponse()
+					throw err
+				})
+
+				// race the guarded handler against the deadline so a stalled handler
+				// cannot hold the request open past the timeout
+				const response = await Promise.race([guardedWork, timeout])
+
+				// apply configured and security headers to whichever side won
+				return withHeaders(response, req)
+			} finally {
+				cleanup()
+			}
 		},
 	}
 }
