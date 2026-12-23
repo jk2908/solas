@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.30.0
+
+### Features
+
+- Endpoint failures now return JSON `{ error: { status, message } }` responses without exposing unexpected error details. Redirects thrown from endpoints return HTTP redirects.
+- Added `onEndpointError` to observe or replace endpoint failure responses.
+- Added `405` responses with an `Allow` header for known paths called with the wrong method, and automatic `204` responses for `OPTIONS` requests to known paths.
+- Added `security` defaults for server runtimes: common security response headers, HSTS on HTTPS production responses, a 1 MiB request body limit, and a 30 second request timeout. Configure or disable them with `security`, or use `UNSAFE_DEFAULTS` from `@jk2908/solas/security`.
+- Added `ok()` and `fail()` response helpers from `@jk2908/solas/server`. Response serialisation failures throw the `SOLAS_RESPONSE_SERIALISATION_FAILED` error code.
+- Endpoint requests skip multipart action detection, and long request timeouts share a scheduler instead of creating one timer per request.
+
 ## 0.29.4
 
 ### Features
